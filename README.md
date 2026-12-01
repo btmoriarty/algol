@@ -107,12 +107,13 @@ write to that repository, a check is only as strong as where it runs.
   is never current. When the evidence changes, for example a
   second edit to a governance file, the gate asks again, and `--enforce` treats
   the finding as undecided.
-- **Review binds to fixed objects, and merge has to be checked.** With `--head`
-  or `--staged` the gate pins the change to a commit before reading it and
-  writes a manifest after the verdict; `merge_check.py` confirms the merged
-  bytes and file modes are the reviewed ones, and refuses a review that did not
-  pass. A merge queue's `merge_group` run reviews the exact commit that merges.
-  A working-tree run cannot be pinned.
+- **Review binds to fixed objects; a merge queue binds it to the merge.** With
+  `--head` or `--staged` the gate pins the change to a commit before reading it.
+  In CI, the template's `merge_group` run reviews the exact commit that merges,
+  which is what ties a review to what lands. The gate also writes a manifest, and
+  `merge_check.py` compares a merge with it, but the manifest is not signed, so
+  it is a local cross-check, not evidence against anyone who can write the
+  checkout. A working-tree run cannot be pinned.
 - **The model command gets a reduced environment, not isolation.** It runs with
   a short environment allowlist (which keeps `HOME`), an empty working directory,
   and secrets masked in the prompt, as the same user. It receives the changed

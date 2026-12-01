@@ -15,6 +15,12 @@ attack it closes.
   tree.
 - **Make the `gate` job a required status check** on the protected branch, and
   either require branches to be up to date before merging or use a merge queue.
+  A check is matched by name, so a pull request could add its own workflow with a
+  job called `gate`: when you add the required check, pin its source to GitHub
+  Actions, or require the workflow itself through a repository or organization
+  ruleset. (These settings live in GitHub's interface and may be named
+  differently there.) A merge queue is the stronger choice, because its run
+  reviews the exact commit that merges.
   The template also runs on `merge_group`, which reviews the exact commit that
   will merge, and on `push` to `main`, which audits what landed. Without a
   required check, a failing gate is advice.
@@ -60,8 +66,8 @@ attack it closes.
   no tools: the prompt contains the pull request's text, and a model with tools
   can be steered by it. The command keeps `HOME` and runs as the CI user, so it
   can read what that user can read; the environment allowlist reduces accidental
-  exposure only. When the variable is unset, the template waives policy-review
-  and the log says so.
+  exposure only. When the variable is unset, policy-review fails the check
+  unless `ALGOL_WAIVE` names it, so the waiver is a recorded choice.
 - **gauntlet, evidence-locked-uat and applying-formal-rigor** cannot run through
   the gate. A change routed to one of them fails until it is waived with
   `ALGOL_WAIVE`. Waive deliberately: every waiver is printed in the log.

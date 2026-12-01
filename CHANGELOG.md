@@ -98,6 +98,16 @@ From the third AI-security review (docs/reviews/fable_aisec3_2026-12-01.md).
 - The CI template pins the commit with these changes.
 - 23 new tests. 344 tests total.
 
+The rest of the third review's fixes (5 to 10).
+
+- CI template: the policy ref is the target branch's current tip, the fetch token is removed from `.git/config`, and policy-review is no longer waived by default. `deployment.md` says to pin the required check's source or require the workflow by ruleset, and prefers a merge queue.
+- `--enforce`: the default engine covers unmatched files in a mixed change; `router.blocking` makes chosen collector rules block; off-diff findings are named; unreadable files take `--waive unreadable`; a deletion-only change needs no model.
+- Masking: a key block is masked only for base64 and the PEM headers `Proc-Type` and `DEK-Info`.
+- Session: readers refuse symlinks out of the repository; files hidden by `.git/info/exclude` are findings; `ssh-keygen` comes from a fixed system path first; the skill no longer has a session answer its own policy-review.
+- Manifest: the README and pr-gate describe `merge_check.py` as a local cross-check, not evidence, and point to the merge queue.
+- Proof: loaded records are held to source tier ceilings; gauntlet tiers need an anchor and a boolean `skipped`; verified needs an artifact file in the project; the verify prompt fences stored messages; standalone ingest anchors with `--root`.
+- 15 new tests. 359 tests total.
+
 ## Unreleased (2026-11-10)
 
 Fixes from a code review. 210 tests total.

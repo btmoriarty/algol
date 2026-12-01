@@ -24,8 +24,9 @@
 #   ALGOL_REQUIRE_SIGNED  "true" to count only signed decisions from the pull request
 #   ALGOL_WAIVE           engines accepted as not run, space-separated, for
 #                         example "gauntlet"; each waiver is printed in the log
-#   ALGOL_MODEL_COMMAND   a model command with no tools, for policy-review; leave
-#                         unset to waive policy-review, which the log then says
+#   ALGOL_MODEL_COMMAND   a model command with no tools, for policy-review; when it
+#                         is unset, policy-review fails the check unless ALGOL_WAIVE
+#                         names it
 # Repository secret, only if ALGOL_MODEL_COMMAND is set:
 #   ANTHROPIC_API_KEY     passed to the model command and nothing else
 
@@ -43,7 +44,7 @@ permissions:
 env:
   ALGOL_REPO: https://github.com/btmoriarty/algol.git
   # A full commit id. Update it deliberately, after reading the changelog.
-  ALGOL_SHA: 1f52417fce12fc47a59ddfbc862f23aab640b7b3
+  ALGOL_SHA: abd4fafe1400374e212df1842fcd46b3eddbb1fc
 
 jobs:
   gate:
@@ -61,7 +62,7 @@ jobs:
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           MQ_BASE: ${{ github.event.merge_group.base_sha }}
           MQ_HEAD: ${{ github.event.merge_group.head_sha }}
@@ -75,13 +76,17 @@ jobs:
           case "$EVENT" in
             pull_request_target)
               git fetch -q --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/algol/head"
-              BASE="$PR_BASE"; HEAD="$PR_HEAD" ;;
+              # The target branch as it is now, not as it was when the event fired,
+              # so a rerun is judged by the current policy, record and signers.
+              BASE="$(git rev-parse "refs/remotes/origin/${PR_BASE_REF}")"; HEAD="$PR_HEAD" ;;
             merge_group)
               git fetch -q --no-tags origin "$MQ_HEAD"
               BASE="$MQ_BASE"; HEAD="$MQ_HEAD" ;;
             push)
               BASE="$PUSH_BEFORE"; HEAD="$PUSH_AFTER" ;;
           esac
+          # The fetch token is not left in .git/config, where a model command could read it.
+          git remote set-url origin "https://github.com/${REPO}.git"
           # The working tree is the trusted base, never the change.
           git checkout -q --detach "$BASE"
           echo "ALGOL_BASE=$BASE" >> "$GITHUB_ENV"
@@ -101,7 +106,6 @@ jobs:
           for engine in $WAIVE; do set -- "$@" --waive "$engine"; done
           if [ -n "$MODEL_COMMAND" ]; then
             set -- "$@" --run-policy-review "$MODEL_COMMAND" --model-env ANTHROPIC_API_KEY
-          else
-            set -- "$@" --waive policy-review
           fi
+          # With no model command, policy-review fails the check unless ALGOL_WAIVE names it.
           python3 "$RUNNER_TEMP/algol/skills/algol/tools/gate.py" "$@"

@@ -6,11 +6,16 @@ reachable, through the one thing that earns it: a deterministic verifier.
 `tools/verify.py` makes that a targeted, one-finding loop, the same two-step
 shape as policy-review.
 
+A record loaded from disk is held to each source's ceiling (verified for
+evidence-locked-uat, model_corroborated for gauntlet, inference for
+applying-formal-rigor, heuristic for every other source), so a hand-edited record
+cannot raise a tier. The verify prompt fences the stored evidence as data.
+
 Only two tiers are reachable here, by source:
 
 - **evidence-locked-uat**, a deterministic verifier: a FAIL (a reproduced defect,
-  with the reproduction kept as evidence) reaches `verified`. INCONCLUSIVE is
-  never rounded up.
+  with the reproduction kept as evidence and an `artifact` naming a non-empty file
+  inside the project) reaches `verified`. INCONCLUSIVE is never rounded up.
 - **gauntlet**, the deep tier: a corroborated finding (a `[V ...]` anchor) reaches
   `model_corroborated`. A panel corroborates; it does not deterministically
   verify, so it stops one rung below verified.

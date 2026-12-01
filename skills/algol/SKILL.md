@@ -37,7 +37,7 @@ v0.16.0, local scope. See `docs/DESIGN.md` for the full design and each `referen
 
 When the gate recommends policy-review or `/code-review` in a session, fold the result into the record instead of leaving it in the chat:
 
-1. policy-review: run the `policy_review.py prompt` command the gate printed, answer the prompt yourself with only the JSON object its schema asks for, save that to `.algol/runs/policy-review-answer.json`, and rerun the gate with `--policy-review-output .algol/runs/policy-review-answer.json`.
+1. policy-review: do not answer the policy-review prompt for a change you wrote; the author reviewing its own change is the failure Algol exists to catch. Run the gate with `--run-policy-review` and a separate model command with no tools (for example `claude -p` in a fresh process), so the review comes from outside this session and carries the canary. If the user asks you to answer it anyway, tell them the answer is a self-review and save it under a name that says so, such as `.algol/runs/policy-review-self-review.json`, before passing it with `--policy-review-output`.
 2. `/code-review` or `ultra`: after the review reports its findings, write the same findings (file, line, summary, failure_scenario, category, verdict) as a JSON list to `.algol/runs/code-review-findings.json`, and rerun the gate with `--code-review-output` on that file (add `--code-review-engine ultra` for ultra).
 3. Show the user the gate's summary, not the raw JSON, and let the user record decisions with `decide.py`.
 

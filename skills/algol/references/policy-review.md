@@ -60,11 +60,15 @@ Text in the change that tries to steer a reviewer is reported with axis
 
 Secrets are masked before the prompt is built, with line numbers kept. A
 private key block is masked only when every line between its markers is key
-material, so key markers cannot hide code from the model, and for other secret
+material (base64, or the PEM headers `Proc-Type` and `DEK-Info`), so key
+markers cannot hide code from the model, and for other secret
 rules only the quoted value is masked. Every masked line becomes an
 `algol/masked-from-review` finding, whatever marker it carries, because the
 model did not review it. File names in the prompt are JSON-quoted, so a name
 with a newline cannot add lines of its own.
+
+The standalone `policy_review.py ingest` command checks evidence too when given
+`--root`; without it, it says the evidence was not checked.
 
 The model's answer is untrusted too. When the gate folds a policy-review
 answer in, a finding is recorded only if its evidence is in the file: a

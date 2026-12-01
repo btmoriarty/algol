@@ -18,7 +18,8 @@ A subset of the gauntlet run record:
   to run.
 - findings: each with file, line, claim, and either an explicit tier or a
   `[V]` / `[I]` / `[H]` evidence tag. `[V]` maps to model_corroborated (gauntlet never reaches verified), `[I]` to inference,
-  `[H]` to hypothesis. A finding with no stated tier defaults to heuristic; Algol
+  `[H]` to hypothesis. A tier above heuristic needs the `[V]`, `[I]` or `[H]` evidence anchor, and
+`skipped` must be true or false. A finding with no stated tier defaults to heuristic; Algol
   never invents "verified" from a source that did not claim it.
 - conditions: the reopens-if conditions gauntlet recorded. They seed the record's
   reopens-if (A14), so a human dispositioning the change can adopt them.

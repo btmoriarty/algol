@@ -40,10 +40,10 @@ commit, tree, policy hash, the blob id and mode of every reviewed file, and the
 verdict with its waivers and failures. `merge_check.py --manifest <file> --commit
 <merge>` exits 3 if the review did not pass, or if the merge changes files the
 review did not cover or carries different bytes or modes for a reviewed file.
-`--latest` reads the newest manifest in the working tree, which anyone who can
-write the checkout can forge; keep manifests where the author cannot write. In
-CI, the template's `merge_group` run reviews the exact merge commit, and its
-`push` run audits what landed.
+The manifest is not signed: `merge_check.py` is a local cross-check, and a
+manifest is evidence only if it comes from somewhere the author cannot write.
+In CI, rely on the template's `merge_group` run, which reviews the exact merge
+commit, and its `push` run, which audits what landed.
 
 ### Trusted policy and signed decisions
 
@@ -96,6 +96,19 @@ counts as wholly touched. Run output under `.algol/runs/` is ignored by git
 through its own `.gitignore`; a run file committed into a change is reviewed. An undecided finding in a file the
 change touches stays open even when the latest engine answer leaves it out,
 and `--enforce` counts it.
+
+### Enforcement details
+
+In a mixed change, files that no standard or undo-cost class matches still get
+the policy's default engine. The policy's `router.blocking` list (rule ids such
+as `seclint/eval-exec`) makes those collector rules block instead of joining the
+quiet floor. Findings the model reported on lines the change did not touch are
+listed by name when they are set aside. A file that cannot be read as text fails
+`--enforce` until it is reviewed another way and waived with `--waive
+unreadable`, which is printed. A change that routes only deleted files to
+policy-review needs no model run. Readers refuse symlinks that resolve outside
+the repository, and an untracked file hidden by `.git/info/exclude` is an
+`algol/locally-excluded` finding.
 
 ### Enforcement and self-checks
 
