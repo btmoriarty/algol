@@ -154,6 +154,13 @@ def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
     # native collectors only). The floor is reported quietly, never as a peer.
     new_signal = [fid for fid in new_ids if not after[fid].is_floor]
     new_floor = [fid for fid in new_ids if after[fid].is_floor]
+    # A carried finding nobody has decided on that fired again this run is still
+    # open work; it must not disappear into the carried count.
+    still_open = [
+        fid for fid in carried_ids
+        if after[fid].disposition is None and not after[fid].is_floor
+        and (after[fid].file, after[fid].line, after[fid].claim) in run_keys
+    ]
 
     summary = {
         "changed_files": len(changed),
@@ -171,8 +178,30 @@ def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
         "carried": sorted(carried_ids),
         "carried_with_disposition": sorted(carried_disposed),
         "reappeared_disposed": sorted(reappeared),
+        "still_open": sorted(still_open),
     }
     return record, summary
+
+
+_DETAIL_WIDTH = 140
+
+
+def _clip(text: str) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= _DETAIL_WIDTH else text[:_DETAIL_WIDTH - 3] + "..."
+
+
+def _detail_lines(f) -> list[str]:
+    """What a reader needs to decide without opening the record: what each source
+    said and the evidence it cited."""
+    out = []
+    for o in f.observations:
+        said = o.message or o.evidence
+        line = f"      {o.source} [{o.tier}]: {_clip(said)}"
+        if o.message and o.evidence:
+            line += f"\n        evidence: {_clip(o.evidence)}"
+        out.append(line)
+    return out
 
 
 def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
@@ -211,7 +240,17 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
     for fid in summary["new_signal"]:
         f = by_id[fid]
         print(f"  - {fid} {f.file}:{f.line} {f.claim} [{f.status}]", file=e)
-    if summary["new_signal"]:
+        for ln in _detail_lines(f):
+            print(ln, file=e)
+    open_ids = summary.get("still_open", [])
+    if open_ids:
+        print(f"gate: {len(open_ids)} earlier finding(s) fired again and are still undecided:", file=e)
+        for fid in open_ids:
+            f = by_id[fid]
+            print(f"  - {fid} {f.file}:{f.line} {f.claim} [{f.status}]", file=e)
+            for ln in _detail_lines(f):
+                print(ln, file=e)
+    if summary["new_signal"] or open_ids:
         print(f"gate: record a decision with: python {ctx['tools']}/decide.py set <id> "
               "--state accept|suppress|defer --rationale ... --reopens-if ...", file=e)
     if summary["new_floor"]:
@@ -229,6 +268,8 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
             conds = "; ".join(f.disposition.reopens_if) if f.disposition else ""
             print(f"  - {fid} {f.file}:{f.line} {f.claim} [{f.disposition.state}] "
                   f"reopens-if: {conds or '(none set)'}", file=e)
+            if f.disposition and f.disposition.rationale:
+                print(f"      your rationale: {_clip(f.disposition.rationale)}", file=e)
     print(f"gate: {'wrote' if wrote else 'would write'} record to {out}", file=e)
 
 

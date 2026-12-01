@@ -177,6 +177,46 @@ class TestCodeReviewAdapter(unittest.TestCase):
             self.assertFalse((root / ".algol" / "record.json").exists())
 
 
+SEC_ROUTING = {"default": "skip",
+               "standards": [{"axis": "security", "engine": "seclint", "paths": ["**/*.py"]}],
+               "undo_cost": []}
+SEC_SCANNER = {"collectors": {"seclint": ["**/*.py"]}}
+
+
+class TestGateReport(unittest.TestCase):
+    def test_exposed_secret_is_signal_not_floor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.py").write_text('key = "AKIAABCDEFGHIJKLMNOP"\nx = eval(y)\n')
+            record, summary = gate.run_gate(root, SEC_ROUTING, SEC_SCANNER, ["a.py"], None)
+            by_id = record.by_id()
+            signal = {by_id[f].claim for f in summary["new_signal"]}
+            floor = {by_id[f].claim for f in summary["new_floor"]}
+            self.assertIn("seclint/aws-access-key", signal)
+            self.assertIn("seclint/eval-exec", floor)  # the ordinary floor rule is unchanged
+
+    def test_undecided_repeat_is_still_open(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.py").write_text('key = "AKIAABCDEFGHIJKLMNOP"\n')
+            first, _ = gate.run_gate(root, SEC_ROUTING, SEC_SCANNER, ["a.py"], None)
+            _, summary = gate.run_gate(root, SEC_ROUTING, SEC_SCANNER, ["a.py"], first)
+            self.assertEqual(summary["new_signal"], [])
+            self.assertEqual(len(summary["still_open"]), 1)
+
+    def test_report_shows_message_and_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, comp = project(tmp)
+            saved = root / "answer.json"
+            saved.write_text(json.dumps(GOOD_ANSWER))
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                gate.main(gate_args(root, comp, "--policy-review-output", str(saved)))
+            text = buf.getvalue()
+            self.assertIn("evaluates untrusted input", text)
+            self.assertIn("evidence: eval(user_input)", text)
+
+
 class TestInitHint(unittest.TestCase):
     def test_next_step_names_an_absolute_gate_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

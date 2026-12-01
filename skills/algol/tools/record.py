@@ -42,6 +42,10 @@ DISPOSITION_STATES = ("accept", "suppress", "defer")
 # a lint nit as a peer. This is a presentation label; provenance is still kept.
 FLOOR_SOURCES = ("seclint", "brevlint")
 
+# Exposed-secret rules are never floor. A committed credential is urgent whether
+# or not a real engine looked at it, so it is never shown as a quiet count.
+NEVER_FLOOR_CLAIMS = ("seclint/aws-access-key", "seclint/private-key", "seclint/hardcoded-password")
+
 
 @dataclass(frozen=True)
 class Observation:
@@ -107,7 +111,10 @@ class Finding:
     def is_floor(self) -> bool:
         """True when every observation is from a native collector, so the finding
         is the deterministic floor and no real engine has weighed in. A finding
-        with no observations is not floor (it is a bare hypothesis)."""
+        with no observations is not floor (it is a bare hypothesis), and an
+        exposed secret is never floor."""
+        if self.claim in NEVER_FLOOR_CLAIMS:
+            return False
         return bool(self.observations) and all(o.source in FLOOR_SOURCES for o in self.observations)
 
     def to_dict(self) -> dict:
