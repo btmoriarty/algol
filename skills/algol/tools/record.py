@@ -66,6 +66,10 @@ class Disposition:
     rationale: str
     reopens_if: list[str] = field(default_factory=list)
     by: str = ""
+    # A digest of the evidence the decision was made on (Finding.evidence_digest
+    # at decision time). When the finding's evidence later differs, the decision
+    # no longer covers it and the gate asks again. Empty for older decisions.
+    evidence_sha256: str = ""
 
     def __post_init__(self) -> None:
         if self.state not in DISPOSITION_STATES:
@@ -96,6 +100,19 @@ class Finding:
     @property
     def id(self) -> str:
         return self.stable_id or location_id(self.file, self.line, self.claim)
+
+    def evidence_digest(self) -> str:
+        """A digest of the distinct evidence every source has cited for this
+        finding. Rewording by a model does not change it; new or changed evidence
+        (edited code, a new blob of a governance file) does."""
+        seen = sorted({o.evidence for o in self.observations})
+        return hashlib.sha256("\n".join(seen).encode("utf-8")).hexdigest()
+
+    def decision_is_current(self) -> bool:
+        """True when the disposition was made on the evidence the finding carries
+        now. A decision recorded before content binding existed counts as current."""
+        d = self.disposition
+        return d is not None and (not d.evidence_sha256 or d.evidence_sha256 == self.evidence_digest())
 
     @property
     def status(self) -> str:
@@ -180,6 +197,7 @@ class Record:
                     rationale=d.get("rationale", ""),
                     reopens_if=list(d.get("reopens_if", [])),
                     by=d.get("by", ""),
+                    evidence_sha256=d.get("evidence_sha256", ""),
                 )
             findings.append(
                 Finding(file=f["file"], line=f["line"], claim=f["claim"], observations=obs,
@@ -200,7 +218,8 @@ def set_disposition(
     finding = record.by_id().get(finding_id)
     if finding is None:
         raise KeyError(f"no finding with id {finding_id}")
-    disp = Disposition(state=state, rationale=rationale, reopens_if=list(reopens_if or []), by=by)
+    disp = Disposition(state=state, rationale=rationale, reopens_if=list(reopens_if or []), by=by,
+                       evidence_sha256=finding.evidence_digest())
     finding.disposition = disp
     return disp
 

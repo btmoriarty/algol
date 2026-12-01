@@ -58,6 +58,15 @@ Trust-boundary work from the same review (scope C).
 - README: the Trust boundary section now says what each limit's mitigation is.
 - 12 new tests. 301 tests total.
 
+First batch from the second AI-security review (docs/reviews/fable_aisec2_2026-12-01.md).
+
+- With `--policy-ref`, the record comes from the trusted ref. The change's own record and decision log are proposals, matched by file, line and claim, and counted only when signed for that location and evidence with `--require-signed-decisions`. A change can no longer decide its own findings or move a signed decision to another finding.
+- Each decision stores a digest of the evidence it was made on (`decide.py` writes it to the event too). A decided finding whose evidence changed is listed for a new decision and counts as undecided under `--enforce`; the low-risk line no longer appears when a decided finding fires again.
+- Signature checks and the decision-log check match events by location, state and evidence, and honor only the latest event for a location.
+- Governance findings cover every file under `.algol/` except the record, the decision log and run output, plus `.github/workflows/`, `.claude/`, `CLAUDE.md` and `.mcp.json`, and name the new content by blob id. Files under `.algol/` are scanned. `merge_check.py` compares `.algol/` too, except run output.
+- The CI template's header now states the workflow self-edit limit.
+- 8 new tests replaying the review's attacks. 309 tests total.
+
 ## Unreleased (2026-11-10)
 
 Fixes from a code review. 210 tests total.

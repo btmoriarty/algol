@@ -94,6 +94,7 @@ def _cmd_set(args) -> int:
         "file": finding.file,
         "line": finding.line,
         "claim": finding.claim,
+        "evidence_sha256": finding.disposition.evidence_sha256,
         "state": args.state,
         "previous": previous,
         "rationale": args.rationale.strip(),

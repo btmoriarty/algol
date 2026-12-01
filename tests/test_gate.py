@@ -117,19 +117,20 @@ class TestPersistence(unittest.TestCase):
 
 
 class TestChangePaths(unittest.TestCase):
-    def test_algol_own_files_are_not_reviewed(self) -> None:
-        # Regression: a change that touched .algol/ (the record the gate writes,
-        # the compiled policy) sent those files through routing and collectors.
+    def test_only_algol_side_effects_are_left_out(self) -> None:
+        # The record, the decision log and run output change as a side effect of
+        # running Algol and are left out. Every other file under .algol/ is part
+        # of the change: a payload there is scanned like any other file.
         with tempfile.TemporaryDirectory() as tmp:
             root = project(tmp)
             (root / ".algol" / "evil.py").write_text("x = eval(user_input)\n")
             (root / "a.py").write_text("y = 1\n")
             record, summary = gate.run_gate(
                 root, ROUTING, SCANNER,
-                [".algol/compiled/routing.json", ".algol/evil.py", "a.py"], None)
-            self.assertEqual(summary["changed_files"], 1)
-            self.assertEqual(sorted({p for r in summary["recommendations"] for p in r["paths"]}), ["a.py"])
-            self.assertEqual(record.findings, [])
+                [".algol/record.json", ".algol/events.jsonl", ".algol/runs/x.txt", ".algol/evil.py", "a.py"],
+                None)
+            self.assertEqual(summary["changed_files"], 2)
+            self.assertIn("seclint/eval-exec", {f.claim for f in record.findings})
 
     def test_absolute_changed_path_is_made_relative(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

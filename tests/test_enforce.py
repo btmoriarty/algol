@@ -122,7 +122,9 @@ class TestDecisionLog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             rows = gate.decision_log_rows(r, Path(tmp) / "events.jsonl")
             self.assertEqual([x["rule_id"] for x in rows], ["algol/unlogged-decision"])
-            (Path(tmp) / "events.jsonl").write_text(json.dumps({"finding": f.id, "state": "suppress"}) + "\n")
+            ev = {"finding": f.id, "file": f.file, "line": f.line, "claim": f.claim, "state": "suppress",
+                  "evidence_sha256": f.disposition.evidence_sha256}
+            (Path(tmp) / "events.jsonl").write_text(json.dumps(ev) + "\n")
             self.assertEqual(gate.decision_log_rows(r, Path(tmp) / "events.jsonl"), [])
 
 

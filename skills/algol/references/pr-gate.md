@@ -42,12 +42,20 @@ bytes for a reviewed file.
 
 ### Trusted policy and signed decisions
 
-`--policy-ref REF` reads `.algol/policy.toml` from a git ref, such as the target
-branch, so a change cannot weaken its own review; a policy edited in the change
-still shows as a governance finding. `--require-signed-decisions` (with
-`--enforce`) counts a decision only when the commit that added its line to
-`.algol/events.jsonl` is signed by a key in `.algol/allowed_signers`, read from
-the same ref. `docs/ci/algol-gate.yml` wires these together for GitHub Actions.
+`--policy-ref REF` reads `.algol/policy.toml`, `.algol/record.json` and
+`.algol/allowed_signers` from a git ref, such as the target branch, so a change
+can neither weaken its own routing nor decide its own findings. The change's own
+record and decision log are proposals. A proposed decision is matched by file,
+line and claim, never by the id written in the change's record, and counts only
+with `--require-signed-decisions`, when the latest event for that location is in
+a commit signed by an allowed signer, records the same state, and carries the
+same evidence digest. Proposals that do not count are listed.
+
+Every decision stores a digest of the evidence it was made on. A decided finding
+that now carries different evidence is listed as needing a new decision, and
+`--enforce` counts it as undecided. Governance findings name the new content by
+blob id, so approving one version of `.claude/settings.json` does not approve the
+next. `docs/ci/algol-gate.yml` wires these together for GitHub Actions.
 
 ### The model command
 
@@ -65,9 +73,11 @@ file was read, no model finding was rejected for evidence that is not in the
 file, and every signal finding has a decision. Without `--enforce` the gate is
 advisory and exits 0.
 
-Three checks run on Algol itself every time. A change to `.algol/policy.toml`,
-`.algol/compiled/`, or `.claude/settings.json` produces an
-`algol/governance-change` finding that the policy cannot switch off. The gate
+Three checks run on Algol itself every time. A change to any file under
+`.algol/` (except the record, the decision log, and run output), `.github/workflows/`,
+or `.claude/`, or to `CLAUDE.md` or `.mcp.json`, produces an
+`algol/governance-change` finding that the policy cannot switch off, and files
+under `.algol/` are scanned like any other. The gate
 compiles `policy.toml` afresh and routes from that compile; compiled artifacts
 that differ produce `algol/compiled-out-of-sync`. A decision in the record
 with no matching entry in `events.jsonl` produces `algol/unlogged-decision`.

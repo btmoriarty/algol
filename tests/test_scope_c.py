@@ -31,6 +31,12 @@ from quiet import silence as setUpModule, restore as tearDownModule  # noqa: E40
 from test_ai_security import git, repo  # noqa: E402
 
 
+def event(f, state="accept"):
+    """The event decide.py writes for a finding's disposition."""
+    return {"finding": f.id, "file": f.file, "line": f.line, "claim": f.claim, "state": state,
+            "evidence_sha256": f.disposition.evidence_sha256}
+
+
 def quiet_call(fn, *args):
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -201,13 +207,13 @@ class TestSignedDecisions(unittest.TestCase):
             rec.set_disposition(r, f2.id, "accept", "ok", reopens_if=["x"], by="t")
             events = root / ".algol" / "events.jsonl"
             events.parent.mkdir(exist_ok=True)
-            events.write_text(json.dumps({"finding": f1.id, "state": "accept"}) + "\n")
+            events.write_text(json.dumps(event(f1)) + "\n")
             git(root, "add", "-A")
             subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
                             "-c", "gpg.format=ssh", "-c", f"user.signingkey={key}",
                             "commit", "-qS", "-m", "signed decision"], check=True, capture_output=True)
             with events.open("a") as fh:
-                fh.write(json.dumps({"finding": f2.id, "state": "accept"}) + "\n")
+                fh.write(json.dumps(event(f2)) + "\n")
             git(root, "commit", "-qam", "unsigned decision")
             unsigned = signatures.unsigned_decisions(r, root, signers, "HEAD")
             self.assertEqual(unsigned, [f2.id])

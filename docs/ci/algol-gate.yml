@@ -1,14 +1,15 @@
 # Algol gate for GitHub Actions: review a pull request from outside the agent's reach.
 #
 # Copy this file to .github/workflows/algol-gate.yml in the governed repository.
-# It runs Algol from its own repository at a pinned ref, reads the policy (and
-# .algol/allowed_signers) from the target branch rather than the pull request,
-# reviews the pull request's head commit, and fails while review work is undone.
-# A coding agent that edits .algol/ or Algol's code in its branch changes
-# nothing this job runs.
+# It runs Algol from its own repository at a pinned ref, reads the policy, the
+# record and .algol/allowed_signers from the target branch rather than the pull
+# request, reviews the pull request's head commit, and fails while review work is
+# undone. Decisions in the pull request's own record count only when signed.
 #
-# Protect this workflow file itself with branch protection and CODEOWNERS, since
-# an agent that can merge a change to it can change what the gate does.
+# Limit: for pull_request events GitHub runs the workflow file from the pull
+# request itself, so a pull request that edits this file changes the check that
+# judges it. Make this a required workflow from a protected ref, and require
+# owner review for .github/workflows/ with CODEOWNERS.
 #
 # Requires: an .algol/policy.toml on the target branch. For signed decisions, an
 # .algol/allowed_signers file on the target branch and SSH-signed commits for

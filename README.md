@@ -84,12 +84,21 @@ write to that repository, a check is only as strong as where it runs.
 - **Run it where the agent cannot write.** `docs/ci/algol-gate.yml` runs a
   pinned Algol in CI, reads the policy and allowed signers from the target
   branch with `--policy-ref`, and fails with `--enforce`. Inside the agent's own
-  checkout, the gate still flags changes to the policy, the compiled rules, and
-  Claude Code's settings, and decisions that skipped `decide.py`, but an agent
-  that rewrites Algol itself defeats those local checks.
-- **Decisions are attributable only when signed.** `decide.py --by` records the
-  name it is given. With `--require-signed-decisions`, a decision counts only if
-  the commit that logged it is signed by a key in `.algol/allowed_signers`.
+  checkout, the gate still flags changes to anything under `.algol/`,
+  `.github/workflows/`, `.claude/`, `CLAUDE.md` and `.mcp.json`, and decisions
+  that skipped `decide.py`, but an agent that rewrites Algol itself defeats those
+  local checks.
+- **A change cannot decide its own findings.** With `--policy-ref`, decisions
+  come from the record at the trusted ref. The change's own `record.json` and
+  `events.jsonl` are proposals: a proposed decision counts only with
+  `--require-signed-decisions`, when the latest event for that file, line and
+  claim is in a commit signed by a key in `.algol/allowed_signers` and was made on
+  the evidence the finding carries now. `decide.py --by` records the name it is
+  given; the signature, not the name, is what counts.
+- **A decision covers the evidence it was made on.** Each decision stores a
+  digest of the finding's evidence. When the evidence changes, for example a
+  second edit to a governance file, the gate asks again, and `--enforce` treats
+  the finding as undecided.
 - **Review binds to fixed objects, and merge has to be checked.** With `--head`
   or `--staged` the gate pins the change to a commit before reading it and
   writes a manifest; `merge_check.py` confirms the merged bytes are the reviewed

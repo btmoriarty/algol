@@ -52,7 +52,7 @@ def compare(root: Path, manifest: dict, commit: str, against: str | None = None)
                            against, commit], capture_output=True, text=True, errors="surrogateescape")
     if proc.returncode != 0:
         return [f"git diff {against} {commit} failed: {proc.stderr.strip()}"]
-    merged = {n for n in proc.stdout.split("\0") if n and not n.startswith(".algol/")}
+    merged = {n for n in proc.stdout.split("\0") if n and not n.startswith(".algol/runs/")}
     reviewed = set(manifest.get("files", {})) | set(manifest.get("deleted", []))
     out = []
     for rel in sorted(merged - reviewed):

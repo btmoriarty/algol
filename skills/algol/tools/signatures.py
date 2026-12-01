@@ -97,18 +97,36 @@ def verified_commits(root: Path, shas: set[str], signers: str) -> set[str]:
     return good
 
 
+def event_matches(ev: dict, finding) -> bool:
+    """An event is about a finding only when it names the same file, line and
+    claim, not merely the same id: an id is read from the record, which whoever
+    controls the record can edit."""
+    try:
+        return (ev.get("file") == finding.file and int(ev.get("line", -1)) == finding.line
+                and ev.get("claim") == finding.claim)
+    except (TypeError, ValueError):
+        return False
+
+
+def decision_verified(finding, events: list[tuple[str, dict]], good: set[str]) -> bool:
+    """A finding's disposition is verified when the latest event about its
+    location is in a signed commit, records the same state, and was made on the
+    evidence the finding carries now."""
+    d = finding.disposition
+    about = [(sha, ev) for sha, ev in events if event_matches(ev, finding)]
+    if d is None or not about:
+        return False
+    sha, ev = about[-1]  # only the latest decision about a location counts
+    if sha not in good or str(ev.get("state", "")) != d.state:
+        return False
+    digest = finding.evidence_digest()
+    return ev.get("evidence_sha256") == digest and d.evidence_sha256 in ("", digest)
+
+
 def unsigned_decisions(record, root: Path, signers: str, rev: str | None) -> list[str]:
-    """Ids of findings whose current disposition has no matching event line in a
-    commit signed by an allowed signer."""
+    """Ids of findings whose disposition is not verified: no latest event for
+    its location in a commit signed by an allowed signer, a different state, or
+    evidence that changed since the signed decision."""
     events = event_commits(root, rev)
     good = verified_commits(root, {sha for sha, _ in events}, signers)
-    signed = {(ev.get("finding"), str(ev.get("state", ""))) for sha, ev in events if sha in good}
-    out = []
-    for f in record.findings:
-        if f.disposition is None:
-            continue
-        state = f.disposition.state
-        if not any(s == state and isinstance(fid, str) and (fid == f.id or (len(fid) >= 6 and f.id.startswith(fid)))
-                   for fid, s in signed):
-            out.append(f.id)
-    return out
+    return [f.id for f in record.findings if f.disposition is not None and not decision_verified(f, events, good)]
