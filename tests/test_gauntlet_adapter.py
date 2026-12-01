@@ -15,11 +15,17 @@ class TestTierMapping(unittest.TestCase):
     def test_explicit_verified_clamps_other_tiers_win(self) -> None:
         # gauntlet cannot deterministically verify; an explicit "verified" clamps.
         self.assertEqual(ga._tier_of({"tier": "verified", "evidence": "[H] guess"}), "model_corroborated")
-        # a non-verified explicit tier is still honored.
+        # a non-verified explicit tier is still honored when the evidence is anchored.
         self.assertEqual(ga._tier_of({"tier": "inference", "evidence": "[H]"}), "inference")
-        # the new tier is accepted directly; a bare explicit "verified" still clamps.
-        self.assertEqual(ga._tier_of({"tier": "model_corroborated"}), "model_corroborated")
-        self.assertEqual(ga._tier_of({"tier": "verified"}), "model_corroborated")
+        self.assertEqual(ga._tier_of({"tier": "model_corroborated", "evidence": "[V a.py:1] why"}),
+                         "model_corroborated")
+        # a tier above heuristic with no panel anchor is not taken on its word.
+        self.assertEqual(ga._tier_of({"tier": "model_corroborated"}), "heuristic")
+        self.assertEqual(ga._tier_of({"tier": "verified"}), "heuristic")
+
+    def test_skipped_must_be_a_boolean(self) -> None:
+        with self.assertRaises(ValueError):
+            ga.parse_run_record({"verdict": "GO", "skipped": "no", "findings": []})
 
     def test_evidence_tag_v_i_h(self) -> None:
         self.assertEqual(ga._tier_of({"evidence": "[V src/a.py:10] anchored"}), "model_corroborated")

@@ -137,7 +137,7 @@ _PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE
 
 
 _KEY_BODY = re.compile(r"[A-Za-z0-9+/=]+\Z")
-_KEY_HEADER = re.compile(r"[A-Za-z-]+: ")
+_KEY_HEADER = re.compile(r"(Proc-Type|DEK-Info): ")  # the only headers a PEM private key carries
 _QUOTED = re.compile(r"""(["'])(.+?)\1""")
 
 
@@ -323,6 +323,22 @@ def _cmd_ingest(args) -> int:
     except (json.JSONDecodeError, ReviewOutputError) as e:
         print(f"policy-review: invalid model output: {e}", file=sys.stderr)
         return 1
+    if args.root is not None:
+        root = args.root
+
+        def _read(rel: str):
+            p = root / rel
+            try:
+                p.resolve().relative_to(root.resolve())
+                return p.read_text(encoding="utf-8")
+            except (ValueError, OSError, UnicodeDecodeError):
+                return None
+        findings, unanchored = anchored(findings, _read)
+        if unanchored:
+            print(f"policy-review: set aside {len(unanchored)} finding(s) whose evidence is not in the file",
+                  file=sys.stderr)
+    else:
+        print("policy-review: no --root, so evidence was not checked against the files", file=sys.stderr)
     rows = normalize(findings)
     text = rows_to_json(rows)
     if args.out is not None:
@@ -347,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
     g = sub.add_parser("ingest", help="validate model output and normalize to evidence rows")
     g.add_argument("output", type=Path, help="the model's finding-set JSON")
     g.add_argument("--out", type=Path, default=None, help="write evidence rows here (default: stdout)")
+    g.add_argument("--root", type=Path, default=None,
+                   help="project root; findings whose evidence is not in the file are set aside")
     g.set_defaults(func=_cmd_ingest)
 
     args = parser.parse_args(argv)

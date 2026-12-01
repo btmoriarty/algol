@@ -13,7 +13,8 @@ from quiet import silence as setUpModule, restore as tearDownModule  # noqa: E40
 
 
 def finding(**over):
-    f = {"file": "a.py", "line": 3, "claim": "test:login", "evidence": "e", "message": "m", "confidence": 1.0}
+    f = {"file": "a.py", "line": 3, "claim": "test:login", "evidence": "e", "artifact": "tests/repro.log",
+         "message": "m", "confidence": 1.0}
     f.update(over)
     return f
 
@@ -44,6 +45,10 @@ class TestUat(unittest.TestCase):
     def test_lower_self_label_is_kept(self) -> None:
         obs = ca.parse_uat({"verdict": "FAIL", "findings": [finding(tier="inference")]})
         self.assertEqual(obs[0][1].tier, "inference")
+
+    def test_fail_without_an_artifact_is_not_verified(self) -> None:
+        obs = ca.parse_uat({"verdict": "FAIL", "findings": [finding(artifact="")]})
+        self.assertEqual(obs[0][1].tier, "heuristic")
 
     def test_inconclusive_is_never_rounded_up(self) -> None:
         # Even if the input over-claims a verified tier, INCONCLUSIVE clamps to hypothesis.

@@ -35,6 +35,17 @@ TIER_RANK = {t: i for i, t in enumerate(TIERS)}
 
 DISPOSITION_STATES = ("accept", "suppress", "defer")
 
+# The highest tier each source can produce. A record loaded from disk is held to
+# these, so a hand-edited record cannot label a collector row "verified".
+SOURCE_CEILING = {"evidence-locked-uat": "verified", "gauntlet": "model_corroborated",
+                  "applying-formal-rigor": "inference"}
+
+
+def clamp_tier(source: str, tier: str) -> str:
+    cap = SOURCE_CEILING.get(source, "heuristic")
+    return cap if TIER_RANK.get(tier, 0) > TIER_RANK[cap] else tier
+
+
 # The Algol-native deterministic collectors. Their rows are the review floor: a
 # cheap, mechanical signal, deliberately weak and meant to grow. A finding whose
 # every observation comes from a floor source is "floor", so a reader (and the
@@ -194,7 +205,7 @@ class Record:
             obs = [
                 Observation(
                     source=o["source"],
-                    tier=o["tier"],
+                    tier=clamp_tier(o["source"], o["tier"]),
                     confidence=o.get("confidence", 1.0),
                     evidence=o.get("evidence", ""),
                     message=o.get("message", ""),

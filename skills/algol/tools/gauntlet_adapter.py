@@ -39,7 +39,10 @@ TAG_TO_TIER = {"[V": "model_corroborated", "[I": "inference", "[H": "hypothesis"
 
 def _tier_of(finding: dict) -> str:
     explicit = finding.get("tier")
-    if isinstance(explicit, str) and explicit in TIER_RANK:
+    ev_text = finding.get("evidence", "")
+    anchored = isinstance(ev_text, str) and any(ev_text.lstrip().startswith(t) for t in TAG_TO_TIER)
+    if isinstance(explicit, str) and explicit in TIER_RANK and (anchored or TIER_RANK[explicit] <= TIER_RANK["heuristic"]):
+        # A tier above heuristic needs the panel's evidence anchor ([V ...]).
         tier = explicit
     else:
         tier = "heuristic"  # never invent a stronger tier from a source that did not state it
@@ -82,7 +85,10 @@ class GauntletResult:
 def parse_run_record(run: dict) -> GauntletResult:
     verdict = str(run.get("verdict", ""))
     # gauntlet's own triage may skip; that call is gauntlet's, and Algol records it.
-    skipped = bool(run.get("skipped")) or verdict.upper() == "SKIPPED"
+    raw_skipped = run.get("skipped", False)
+    if not isinstance(raw_skipped, bool):
+        raise ValueError("gauntlet run record: 'skipped' must be true or false")
+    skipped = raw_skipped or verdict.upper() == "SKIPPED"
     skip_reason = str(run.get("skip_reason", "")) if skipped else ""
 
     observations: list[tuple[Key, Observation]] = []

@@ -75,8 +75,18 @@ def recommend(routing: dict, changed) -> dict:
         if hit:
             add(u["escalate_to"], f"undo_cost:{u.get('class', '?')}", hit, True)
 
+    default = routing.get("default", "skip")
+    if acc and default != "skip":
+        # In a mixed change, the files no standard or undo-cost class matched still
+        # get the default engine; one matched file must not excuse the rest.
+        matched = set()
+        for slot in acc.values():
+            matched.update(slot["paths"])
+        unmatched = [c for c in changed if c not in matched]
+        if unmatched:
+            add(default, "default", unmatched, False)
+
     if not acc:
-        default = routing.get("default", "skip")
         return {
             "change": changed,
             "recommendations": [

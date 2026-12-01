@@ -24,7 +24,8 @@ class TestTierCeilings(unittest.TestCase):
         self.assertEqual(g[0][1].tier, "model_corroborated")
 
         u = ca.parse_uat({"verdict": "FAIL", "findings": [
-            {"file": "a.py", "line": 1, "claim": "c", "evidence": "reproduced with input X"}]})
+            {"file": "a.py", "line": 1, "claim": "c", "evidence": "reproduced with input X",
+             "artifact": "tests/repro.log"}]})
         self.assertEqual(u[0][1].tier, "verified")
         # A FAIL with no reproduction evidence is a claim, not a proof.
         u = ca.parse_uat({"verdict": "FAIL", "findings": [{"file": "a.py", "line": 1, "claim": "c"}]})

@@ -47,7 +47,7 @@ class TestProofAndAnchors(unittest.TestCase):
             rec.Observation(source="seclint", tier="heuristic", confidence=1.0, evidence="e")])
         base = rec.Record(findings=[f])
         out = {"verdict": "FAIL", "findings": [
-            {"file": "a.py", "line": 1, "claim": "c", "evidence": "reproduced"},
+            {"file": "a.py", "line": 1, "claim": "c", "evidence": "reproduced", "artifact": "repro.log"},
             {"file": "b.py", "line": 9, "claim": "planted", "evidence": "reproduced"}]}
         record, _, after, addressed = verify.apply_result(base, f.id, "uat", out)
         self.assertTrue(addressed)

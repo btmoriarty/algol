@@ -61,7 +61,8 @@ class TestApplyResult(unittest.TestCase):
         fid, file, line, claim = target(r)
         out = {"axis": "testing", "verdict": "FAIL",
                "findings": [{"file": file, "line": line, "claim": claim,
-                             "evidence": "reproduced with input X", "message": "confirmed"}]}
+                             "evidence": "reproduced with input X", "artifact": "repro.log",
+                             "message": "confirmed"}]}
         record, before, after, addressed = verify.apply_result(r, fid, "uat", out)
         self.assertEqual(before, "heuristic")
         self.assertEqual(after, "verified")
@@ -117,12 +118,28 @@ class TestCli(unittest.TestCase):
             tmp = Path(tmp)
             recpath, fid, (file, line, claim) = self._write_record(tmp)
             out = tmp / "uat.json"
-            out.write_text(json.dumps({"verdict": "FAIL",
-                "findings": [{"file": file, "line": line, "claim": claim, "evidence": "repro"}]}))
-            code = verify.main(["ingest", str(out), "--record", str(recpath), "--finding", fid])
-            self.assertEqual(code, 0)
-            after = rec.Record.from_json(recpath.read_text()).by_id()[fid].status
-            self.assertEqual(after, "verified")
+            project = recpath.resolve().parent.parent
+            artifact = project / f"algol-test-repro-{fid}.log"
+            artifact.write_text("AssertionError: reproduced\n")
+            try:
+                out.write_text(json.dumps({"verdict": "FAIL", "findings": [
+                    {"file": file, "line": line, "claim": claim, "evidence": "repro", "artifact": artifact.name}]}))
+                code = verify.main(["ingest", str(out), "--record", str(recpath), "--finding", fid])
+                self.assertEqual(code, 0)
+                after = rec.Record.from_json(recpath.read_text()).by_id()[fid].status
+                self.assertEqual(after, "verified")
+            finally:
+                artifact.unlink()
+
+    def test_missing_artifact_does_not_verify(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            recpath, fid, (file, line, claim) = self._write_record(tmp)
+            out = tmp / "uat.json"
+            out.write_text(json.dumps({"verdict": "FAIL", "findings": [
+                {"file": file, "line": line, "claim": claim, "evidence": "repro", "artifact": "no-such-file.log"}]}))
+            verify.main(["ingest", str(out), "--record", str(recpath), "--finding", fid])
+            self.assertNotEqual(rec.Record.from_json(recpath.read_text()).by_id()[fid].status, "verified")
 
     def test_ingest_dry_run_does_not_write(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -131,7 +148,7 @@ class TestCli(unittest.TestCase):
             before = rec.Record.from_json(recpath.read_text()).by_id()[fid].status
             out = tmp / "uat.json"
             out.write_text(json.dumps({"verdict": "FAIL",
-                "findings": [{"file": file, "line": line, "claim": claim, "evidence": "repro"}]}))
+                "findings": [{"file": file, "line": line, "claim": claim, "evidence": "repro", "artifact": "repro.log"}]}))
             code = verify.main(["ingest", str(out), "--record", str(recpath),
                                 "--finding", fid, "--dry-run"])
             self.assertEqual(code, 0)

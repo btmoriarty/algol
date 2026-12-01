@@ -74,6 +74,24 @@ def changed_files(root: str | Path = ".", base: str | None = None,
     return [n for n in names if (root / n).is_file()]
 
 
+def locally_excluded_files(root: str | Path) -> list[str]:
+    """Untracked files hidden only by .git/info/exclude, a local ignore list that
+    is never committed. A file hidden this way is invisible to a working-tree
+    review, so the gate reports it."""
+    root = Path(root)
+    git_dir = subprocess.run(["git", "-C", str(root), "rev-parse", "--git-dir"], capture_output=True, text=True)
+    if git_dir.returncode != 0:
+        return []
+    exclude = Path(git_dir.stdout.strip())
+    exclude = (exclude if exclude.is_absolute() else root / exclude) / "info" / "exclude"
+    if not exclude.is_file() or not exclude.read_text(encoding="utf-8", errors="replace").strip():
+        return []
+    proc = subprocess.run(["git", "-C", str(root), "ls-files", "--others", "--ignored", "-z",
+                           f"--exclude-from={exclude}"], capture_output=True, text=True,
+                          encoding="utf-8", errors="surrogateescape")
+    return _parse_names(proc.stdout) if proc.returncode == 0 else []
+
+
 def untracked_files(root: str | Path) -> list[str]:
     """New files git does not track yet, ignored files excluded, relative to root."""
     proc = subprocess.run(["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z"],
@@ -112,8 +130,13 @@ def snapshot_reader(root: str | Path = ".", head: str | None = None, staged: boo
 
     def read(rel: str) -> str | None:
         if spec is None:
+            p = root / rel
             try:
-                return (root / rel).read_text(encoding="utf-8")
+                p.resolve().relative_to(root.resolve())
+            except (ValueError, OSError):
+                return None  # a symlink out of the repository is not read into a review
+            try:
+                return p.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 return None
         # git show resolves the path from the repository root unless it starts

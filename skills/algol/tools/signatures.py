@@ -101,7 +101,9 @@ def verified_commits(root: Path, shas: set[str], signers: str) -> set[str]:
     """The subset of commits whose SSH signature git verifies against `signers`,
     with the signing programs pinned and global and system git config ignored."""
     good: set[str] = set()
-    ssh_keygen = shutil.which("ssh-keygen") or "ssh-keygen"
+    # A fixed system path first, so a PATH entry cannot stand in for ssh-keygen.
+    ssh_keygen = next((p for p in ("/usr/bin/ssh-keygen", "/bin/ssh-keygen") if os.path.isfile(p)),
+                      shutil.which("ssh-keygen") or "ssh-keygen")
     with tempfile.NamedTemporaryFile("w", suffix="-allowed_signers", delete=False) as fh:
         fh.write(signers)
         signers_file = fh.name

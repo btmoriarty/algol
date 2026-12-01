@@ -76,6 +76,7 @@ class Policy:
     standards: list[Standard] = field(default_factory=list)
     undo_cost: list[UndoCost] = field(default_factory=list)
     default_engine: str = "skip"
+    blocking: list[str] = field(default_factory=list)
 
 
 def _require(cond: bool, msg: str) -> None:
@@ -154,12 +155,19 @@ def parse_policy(data: dict) -> Policy:
         f"router.default: must be one of {sorted(KNOWN_ENGINES)}",
     )
 
+    blocking = router.get("blocking", [])
+    _require(isinstance(blocking, list) and all(isinstance(b, str) and "/" in b for b in blocking),
+             "router.blocking: must be a list of rule ids such as \"seclint/eval-exec\"")
+    unknown_router = sorted(k for k in router if k not in ("default", "blocking"))
+    _require(not unknown_router, f"router: unknown key(s) {unknown_router}; expected default, blocking")
+
     return Policy(
         version=version,
         project=project,
         standards=standards,
         undo_cost=undo_cost,
         default_engine=default_engine,
+        blocking=sorted(set(blocking)),
     )
 
 
@@ -226,6 +234,7 @@ def build_scanner_rules(policy: Policy) -> dict:
 def build_routing(policy: Policy) -> dict:
     return {
         "default": policy.default_engine,
+        "blocking": policy.blocking,
         "standards": [
             {"axis": s.axis, "paths": s.paths, "engine": s.engine} for s in policy.standards
         ],

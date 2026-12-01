@@ -158,10 +158,21 @@ def _change_paths(paths, root: Path) -> list[str]:
     return out
 
 
+def _inside(root: Path, path: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
 def _worktree_reader(root: Path):
     def read(rel: str) -> str | None:
+        p = root / rel
+        if not _inside(root, p):
+            return None  # a symlink out of the repository is not read into a review
         try:
-            return (root / rel).read_text(encoding="utf-8")
+            return p.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             return None
     read.snapshot = "working tree"
@@ -276,8 +287,15 @@ def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
     changed_since = [fid for fid in reappeared if not after[fid].decision_is_current()]
     # Split new findings into signal (a real engine touched them) and floor (the
     # native collectors only). The floor is reported quietly, never as a peer.
-    new_signal = [fid for fid in new_ids if not after[fid].is_floor]
-    new_floor = [fid for fid in new_ids if after[fid].is_floor]
+    # A rule the policy lists under router.blocking is never floor: the project
+    # has said a match must be decided.
+    blocking = set(routing.get("blocking", []))
+
+    def _floor(fid: str) -> bool:
+        return after[fid].is_floor and after[fid].claim not in blocking
+
+    new_signal = [fid for fid in new_ids if not _floor(fid)]
+    new_floor = [fid for fid in new_ids if _floor(fid)]
     # A carried finding nobody has decided on that fired again this run is still
     # open work; it must not disappear into the carried count.
     still_open = [
@@ -610,7 +628,10 @@ def _policy_rows(findings: list[dict], touched: dict | None, read=None) -> tuple
         findings, dropped = policy_review.within(findings, touched)
         if dropped:
             print(f"gate: policy-review: set aside {len(dropped)} finding(s) on lines the change "
-                  "did not touch (still in the raw answer)", file=sys.stderr)
+                  "did not touch (still in the raw answer):", file=sys.stderr)
+            for f in dropped[:20]:
+                print(f"  - {_safe(f['file'])}:{f['line']} {_safe(f['axis'])}: {_clip(f['message'])}",
+                      file=sys.stderr)
     return [r.to_dict() for r in policy_review.normalize(findings)], len(unanchored)
 
 
@@ -886,8 +907,9 @@ def enforcement_failures(summary: dict, waived: set[str], rejected: int,
             continue
         out.append(f"{eng} was recommended for {_safe(', '.join(r['paths'])) or 'the change'} and did not run "
                    f"through the gate (run it, or pass --waive {eng})")
-    if summary.get("skipped"):
-        out.append(f"{len(summary['skipped'])} changed file(s) could not be read and were not reviewed")
+    if summary.get("skipped") and "unreadable" not in waived:
+        out.append(f"{len(summary['skipped'])} changed file(s) could not be read and were not reviewed "
+                   "(review them another way and pass --waive unreadable)")
     if rejected:
         out.append(f"{rejected} model finding(s) cited evidence that is not in the file")
     undecided = (len(summary.get("new_signal", [])) + len(summary.get("still_open", []))
@@ -1040,6 +1062,7 @@ def main(argv: list[str] | None = None) -> int:
     # Read the snapshot under review (index, head ref, or working tree) and route
     # the change's deletions. An explicit file list is read from the working tree.
     deleted: list[str] = []
+    local_exclude_rows: list[dict] = []
     if args.changed is None and args.changed_from is None:
         try:
             deleted = changed_mod.deleted_files(root, args.base, args.head, args.staged)
@@ -1048,6 +1071,17 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         read = changed_mod.snapshot_reader(root, args.head, args.staged)
         read.snapshot = pinned_label
+        if args.head is None:
+            hidden = changed_mod.locally_excluded_files(root)
+            if hidden:
+                print(f"gate: {len(hidden)} untracked file(s) are hidden by .git/info/exclude and were not "
+                      "reviewed: " + _safe(", ".join(hidden[:10])) + (" ..." if len(hidden) > 10 else ""),
+                      file=sys.stderr)
+                local_exclude_rows.extend(
+                    {"rule_id": "algol/locally-excluded", "file": h, "line": 0, "col": 1,
+                     "standard": "ai-security", "confidence": 1.0, "evidence": f"{h} hidden by .git/info/exclude",
+                     "message": "this untracked file is hidden by a local ignore list that is never committed; "
+                                "it was not reviewed"} for h in hidden)
     else:
         read = _worktree_reader(root)
 
@@ -1114,8 +1148,13 @@ def main(argv: list[str] | None = None) -> int:
                         touched[rel] = [(1, max(text.count("\n") + 1, 1))]
         if args.run_policy_review is not None:
             paths = _policy_review_paths(routing, _change_paths(changed, root))
-            if not paths:
-                print("gate: the router sent no files to policy-review; not running it", file=sys.stderr)
+            readable = [p for p in paths if read(p) is not None]
+            if not readable:
+                # Only deleted or unreadable files were routed: there is nothing for
+                # the model to read, and removelint and the skipped-file check cover them.
+                print("gate: the router sent no readable files to policy-review; nothing to review",
+                      file=sys.stderr)
+                engine_rows["policy-review"] = []
             else:
                 print(f"gate: running policy-review on {len(paths)} file(s) via: {args.run_policy_review}",
                       file=sys.stderr)
@@ -1201,6 +1240,7 @@ def main(argv: list[str] | None = None) -> int:
     # bypassed the decision log, and compiled artifacts that drifted from policy.
     algol_rows += governance_rows(changed, deleted, root, read)
     algol_rows += control_character_rows(changed + deleted, root)
+    algol_rows += local_exclude_rows
     algol_rows += masked_rows
     algol_rows += [{"rule_id": "algol/compiled-out-of-sync", "file": f".algol/compiled/{name}", "line": 0,
                     "col": 1, "standard": "governance", "confidence": 1.0, "evidence": name,

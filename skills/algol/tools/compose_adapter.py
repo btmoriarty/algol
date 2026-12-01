@@ -63,7 +63,10 @@ def parse_uat(result: dict) -> list[tuple[Key, Observation]]:
     for f in findings:
         cap = ceiling
         ev = f.get("evidence")
-        if cap == "verified" and not (isinstance(ev, str) and ev.strip()):
+        art = f.get("artifact")
+        # verified needs the reproduction kept: evidence text and an artifact (a
+        # file the verifier wrote, such as a failing test or a log) to check it by.
+        if cap == "verified" and not (isinstance(ev, str) and ev.strip() and isinstance(art, str) and art.strip()):
             cap = "heuristic"  # verified means the evidence to reproduce it was kept
         tier = f.get("tier")
         if tier not in TIER_RANK or TIER_RANK[tier] > TIER_RANK[cap]:
