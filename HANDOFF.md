@@ -28,7 +28,7 @@ Read this before doing anything in this repo. Every path is absolute, and every 
 
 ## Open, to pick up here
 
-1. Codex review for operational utility (started 2026-12-01). Done means the report is saved under /Users/moriarty/code/algol/docs/reviews/, its findings are ranked, and Brian has picked which to fix.
+1. Codex review for operational utility. The report is saved at /Users/moriarty/code/algol/docs/reviews/codex_operational_2026-12-01.md (af83eb5). Its verdict is that a team should not adopt Algol for daily review yet. Three first-run barriers were fixed before it finished (026534f). Done means Brian has picked which of its ten ranked improvements to fix.
 2. Make the fixes Brian picks, with tests. Done means the suite passes and the changelog records them.
 3. Run Algol on a real repository for several weeks and write it up. Done means the write-up shows a decision the record kept, or a finding held at the right strength.
 4. Decide whether /Users/moriarty/code/algol/docs/explainer/ is kept, committed or deleted.
