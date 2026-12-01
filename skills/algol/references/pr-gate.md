@@ -65,7 +65,7 @@ LOGNAME, SHELL, LANG, LC_ALL, LC_CTYPE, TERM and TMPDIR; `--model-env NAME`
 passes more. seclint's secret matches, including private key bodies, are masked
 in the prompt with line numbers kept.
 
-### What counts as the change
+### Scope of the change
 
 Against the working tree, the change includes new files git does not track yet
 (ignored files excluded); each is treated as new in its entirety. A file name

@@ -67,7 +67,7 @@ model did not review it. File names in the prompt are JSON-quoted, so a name
 with a newline cannot add lines of its own.
 
 The model's answer is untrusted too. When the gate folds a policy-review
-answer in, a finding is recorded only if its evidence is really in the file: a
+answer in, a finding is recorded only if its evidence is in the file: a
 `file:line` anchor naming its own file and its own cited line, or a quote found,
 ignoring whitespace, within three lines of the cited line. A finding that quotes
 text the file does not contain is set aside with a count and stays in the raw
