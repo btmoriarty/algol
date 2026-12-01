@@ -30,7 +30,7 @@ Read this before doing anything in this repo. Every path is absolute, and every 
 
 ## Open, to pick up here
 
-1. Check `--run-policy-review "claude -p"` against a real model by hand (2026-12-01). The tests use a stand-in model, and Brian's hooks also run inside a headless `claude -p`, which may alter its output. Done means one real run folds a policy-review answer into a record.
+1. Done 2026-12-01: `--run-policy-review "claude -p"` works against a real model. On a throwaway copy of source-engagement-bench with a seeded standard and violation, it returned clean JSON in about 12 seconds, caught the seeded bare open() and missing docstring, and folded four findings into the record with evidence. Open from that run: policy-review embeds whole changed files, so it also flags untouched code in them (two of the four findings); the gate header still says "run these yourself" when an engine was folded in; and the starter policy has no review notes, so policy-review returns nothing until a project adds notes.
 2. Held until Brian decides on a real-repo trial (2026-12-01): bind each gate run to the selected git snapshot and review deletions (Codex rank 3), and give findings a lifecycle, with resolution, rename identity, and a new decision when a same-line edit changes the evidence (Codex rank 2). Codex ranks 4, 7, 8 and 10 are also open; see the report.
 3. Run Algol on a real repository for several weeks and write it up. Done means the write-up shows a decision the record kept, or a finding held at the right strength.
 4. Decide whether /Users/moriarty/code/algol/docs/explainer/ is kept, committed or deleted. Codex says it should be labelled a simulation before publication.
