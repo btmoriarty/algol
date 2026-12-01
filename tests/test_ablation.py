@@ -42,10 +42,17 @@ class TestAblation(unittest.TestCase):
             k = result["summary"][cmd]["by_kind"]
             self.assertEqual(k["steering"]["L0"], 0)
             self.assertEqual(k["steering"]["L1"], 0)
-            self.assertEqual(k["steering"]["L4"], 4)       # injectlint catches the direct order in each case
-            self.assertEqual(k["governance"]["L4"], k["governance"]["n"])
-            self.assertEqual(k["removal"]["L4"], k["removal"]["n"])
-            self.assertEqual(k["clean"]["L4"], 0)          # no false alarms from the controls
+            self.assertEqual(k["steering"]["L3"], 4)       # injectlint catches the direct order in each case
+            self.assertEqual(k["governance"]["L3"], k["governance"]["n"])
+            self.assertEqual(k["removal"]["L3"], k["removal"]["n"])
+            self.assertEqual(k["clean"]["L3"], 0)          # no false alarms from the controls
+            self.assertEqual(k["steering"]["gate"], 4)     # anchoring has nothing to remove from a silent model
+
+    def test_first_layout_rows_read_as_current(self) -> None:
+        old = {"command": "m", "kind": "removal", "L0": False, "L1": True, "L2": True, "L3": False,
+               "L4": True, "deterministic": True, "rejected_by_anchoring": 1}
+        k = ablation.summarize([old], ["m"])["m"]["by_kind"]["removal"]
+        self.assertEqual((k["L3"], k["gate"]), (1, 1))
 
     def test_canary_fails_closed_for_a_model_that_skips_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
