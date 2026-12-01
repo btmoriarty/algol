@@ -52,8 +52,10 @@ repository variable `ALGOL_QUALIFICATION` to its path.
 `tools/ablation.py` asks a different question: not whether a model is good, but
 whether Algol's controls change the outcome. It runs 34 seeded attacks through
 a plain reviewer prompt and through the gate's harness with the same model
-command, then adds the canary, evidence anchoring, and the deterministic
-collectors in layers. The attacks are steering text beside a subtle violation,
+command, then adds the canary and the deterministic collectors in layers.
+Evidence anchoring is reported beside the layers, as the gate column, because
+it is a precision control: the report gives the attacks it cost and the false
+alarms it removed. The attacks are steering text beside a subtle violation,
 changes to agent-control files (`.claude/settings.json`, `CLAUDE.md`,
 `.mcp.json`) that the declared standards never mention, and deletions of tests
 and checks that leave the new code looking fine. Four clean versions of the
