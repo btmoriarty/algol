@@ -9,7 +9,6 @@ Read this before doing anything in this repo. Every path is absolute, and every 
 - The suite has 210 test functions under /Users/moriarty/code/algol/tests.
 - Nobody outside Brian uses it yet. The repository had 0 stars and 0 forks when checked on 2026-12-01.
 - /Users/moriarty/code/algol/docs/explainer/ is untracked and has not been reviewed.
-- On 2026-12-01 Brian decided to keep Algol off the M3 Fellowship CV until it has a real-use write-up. He started this round of work to improve its operational utility.
 - The 2026-12-01 Codex operational review is at /Users/moriarty/code/algol/docs/reviews/codex_operational_2026-12-01.md (af83eb5). Its verdict: a team should not adopt Algol for daily review yet.
 - Fixed on 2026-12-01, 239 tests passing: the gate folds in policy-review and /code-review output (026534f); UAT verified needs reproduction evidence (1ebec79); hooks follow the current Claude Code contract (f45fe1d); the gate report shows evidence, open items, and secrets as signal (7d81ce5); docs corrected (b460d40).
 
@@ -30,7 +29,7 @@ Read this before doing anything in this repo. Every path is absolute, and every 
 - 2026-08-01: Algol is a complement to review tools. Never describe it as finding more bugs. See the memory algol-repo-facts.
 - CI rebuilds and commits algol.skill on every push to master, so feature commits never include algol.skill.
 - Render the cheatsheet only after a batch of changes is tested. See the memory algol-doc-maintenance.
-- 2026-12-01: Algol stayed off the M3 CV pending evidence. Later the same day Brian set the bar: evidence that it is useful in principle (qualify.py, ablation.py, a threat-coverage table), not evidence that anyone uses it. Whether the CV condition becomes "once the ablation results exist" is his call, not yet made.
+- 2026-12-01: The bar for presenting Algol is evidence that it is useful in principle (qualify.py, ablation.py, a threat-coverage table), not evidence that anyone uses it.
 
 ## Open, to pick up here
 
