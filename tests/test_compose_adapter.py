@@ -27,6 +27,24 @@ class TestUat(unittest.TestCase):
         self.assertEqual(obs[0][1].tier, "verified")
         self.assertEqual(obs[0][1].source, "evidence-locked-uat")
 
+    def test_fail_without_evidence_is_not_verified(self) -> None:
+        obs = ca.parse_uat({"verdict": "FAIL", "findings": [finding(evidence="")]})
+        self.assertEqual(obs[0][1].tier, "heuristic")
+        obs = ca.parse_uat({"verdict": "FAIL", "findings": [finding(evidence="   ", tier="verified")]})
+        self.assertEqual(obs[0][1].tier, "heuristic")
+
+    def test_pass_cannot_claim_verified(self) -> None:
+        obs = ca.parse_uat({"verdict": "PASS", "findings": [finding(tier="verified")]})
+        self.assertEqual(obs[0][1].tier, "heuristic")
+
+    def test_missing_verdict_cannot_claim_verified(self) -> None:
+        obs = ca.parse_uat({"findings": [finding(tier="verified")]})
+        self.assertEqual(obs[0][1].tier, "heuristic")
+
+    def test_lower_self_label_is_kept(self) -> None:
+        obs = ca.parse_uat({"verdict": "FAIL", "findings": [finding(tier="inference")]})
+        self.assertEqual(obs[0][1].tier, "inference")
+
     def test_inconclusive_is_never_rounded_up(self) -> None:
         # Even if the input over-claims a verified tier, INCONCLUSIVE clamps to hypothesis.
         obs = ca.parse_uat({"verdict": "INCONCLUSIVE", "findings": [finding(tier="verified")]})

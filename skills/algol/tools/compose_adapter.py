@@ -45,20 +45,28 @@ def _obs(source: str, tier: str, f: dict) -> Observation:
 
 
 def parse_uat(result: dict) -> list[tuple[Key, Observation]]:
-    """evidence-locked-uat. FAIL is verified (a deterministic judge). INCONCLUSIVE
-    is never rounded up: its findings are clamped to hypothesis regardless of any
-    over-claimed tier, and an inconclusive verdict with no findings still surfaces
-    one. PASS with no findings produces nothing to disposition."""
+    """evidence-locked-uat. The verdict sets a ceiling, and a finding's own tier can
+    only lower it, never raise it:
+
+      FAIL with reproduction evidence  -> verified (a deterministic judge kept the proof)
+      FAIL with no evidence            -> heuristic (a claim of failure, not a proof)
+      PASS or any other verdict        -> heuristic (a pass cannot verify a defect)
+      INCONCLUSIVE                     -> hypothesis (never rounded up)
+
+    An inconclusive verdict with no findings still surfaces one. PASS with no
+    findings produces nothing to disposition."""
     verdict = str(result.get("verdict", "")).upper()
     findings = result.get("findings", [])
     obs: list[tuple[Key, Observation]] = []
 
+    ceiling = {"FAIL": "verified", "INCONCLUSIVE": "hypothesis"}.get(verdict, "heuristic")
     for f in findings:
+        cap = ceiling
+        if cap == "verified" and not str(f.get("evidence", "")).strip():
+            cap = "heuristic"  # verified means the evidence to reproduce it was kept
         tier = f.get("tier")
-        if tier not in TIER_RANK:
-            tier = {"FAIL": "verified", "INCONCLUSIVE": "hypothesis"}.get(verdict, "heuristic")
-        if verdict == "INCONCLUSIVE":
-            tier = "hypothesis"  # never let inconclusive read as verified or pass
+        if tier not in TIER_RANK or TIER_RANK[tier] > TIER_RANK[cap]:
+            tier = cap  # a self-labeled tier never exceeds what the verdict supports
         obs.append((_key(f), _obs("evidence-locked-uat", tier, f)))
 
     if verdict == "INCONCLUSIVE" and not findings:
