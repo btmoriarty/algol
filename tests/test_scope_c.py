@@ -129,8 +129,9 @@ class TestSnapshotAndMerge(unittest.TestCase):
             (root / "a.py").write_text("x = 2\n")
             git(root, "commit", "-qam", "change")
             comp = root / ".algol" / "compiled"
-            quiet_call(gate.main, ["--compiled", str(comp), "--root", str(root), "--base", "main",
-                                   "--head", "feature"])
+            code, _, err = quiet_call(gate.main, ["--compiled", str(comp), "--root", str(root), "--base", "main",
+                                                  "--head", "feature", "--enforce", "--waive", "policy-review"])
+            self.assertEqual(code, 0, err)
             mpath = merge_check.latest_manifest(root)
             manifest = json.loads(mpath.read_text())
             self.assertEqual(manifest["head"], changed._git_out(root, "rev-parse", "feature"))

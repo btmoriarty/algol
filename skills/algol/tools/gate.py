@@ -659,16 +659,35 @@ def fresh_compile(compiled: Path, policy_text: str | None = None) -> tuple[Path 
         written = compile_policy.compile_policy(policy, tmp)
     except compile_policy.PolicyError as exc:
         raise GateEngineError(f"policy does not compile: {exc}")
+    if policy_text is not None and not compiled.is_dir():
+        return tmp, []  # nothing compiled on disk to drift from; route from the trusted policy
     drift = [p.name for p in written
              if not (compiled / p.name).is_file() or (compiled / p.name).read_bytes() != p.read_bytes()]
     return tmp, drift
 
 
+def _mode(root: Path, head: str | None, rel: str) -> str | None:
+    """The git file mode of rel in the snapshot (100644, 100755, 120000)."""
+    if head is None:
+        p = root / rel
+        if p.is_symlink():
+            return "120000"
+        try:
+            return "100755" if os.access(p, os.X_OK) else "100644"
+        except OSError:
+            return None
+    proc = subprocess.run(["git", "-C", str(root), "ls-tree", head, "--", rel], capture_output=True, text=True)
+    out = proc.stdout.split(" ", 1)
+    return out[0] if proc.returncode == 0 and out and out[0].isdigit() else None
+
+
 def write_manifest(root: Path, read, base: str | None, head: str | None, changed: list[str],
-                   deleted: list[str], summary: dict, compiled: Path, policy_ref: str | None) -> Path:
-    """Write what this run reviewed: the pinned commit and tree, the policy hash,
-    and the blob id of every file read. merge_check.py compares a later merge
-    with it, so bytes that were never reviewed cannot merge unnoticed."""
+                   deleted: list[str], summary: dict, compiled: Path, policy_ref: str | None,
+                   outcome: dict | None = None) -> Path:
+    """Write what this run reviewed and what it concluded: the pinned commit and
+    tree, the policy hash, the blob id and mode of every file read, and the
+    verdict with its waivers and failures. It is written after the verdict, and
+    merge_check.py refuses a manifest whose verdict is not a pass."""
     files = {}
     for rel in _change_paths(changed, root):
         if head is None:
@@ -698,9 +717,11 @@ def write_manifest(root: Path, read, base: str | None, head: str | None, changed
         "policy_ref": policy_ref,
         "files": files,
         "deleted": sorted(_change_paths(deleted, root)),
+        "modes": {rel: _mode(root, head, rel) for rel in _change_paths(changed, root)},
         "engines_run": summary.get("engines_run", {}),
         "new_signal": len(summary.get("new_signal", [])),
         "still_open": len(summary.get("still_open", [])),
+        **(outcome or {}),
     }
     path = _run_path(root, "manifest").with_suffix(".json")
     with open(path, "x", encoding="utf-8") as fh:
@@ -795,6 +816,24 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     on_disk = args.compiled
     root = args.root if args.root is not None else on_disk.resolve().parent.parent
+    # The compiled directory must be the project's own, reached without a
+    # symlink: a change that replaces .algol/compiled with a link into another
+    # directory could otherwise move the root the whole review runs from.
+    root_real = Path(root).resolve()
+    try:
+        rel_compiled = on_disk.resolve().relative_to(root_real)
+    except ValueError:
+        print(f"gate: {on_disk} is outside the project root {root_real}", file=sys.stderr)
+        return 2
+    probe = root_real
+    for part in rel_compiled.parts:
+        probe = probe / part
+        if probe.is_symlink():
+            print(f"gate: {probe} is a symlink; refusing to route from it", file=sys.stderr)
+            return 2
+    if args.root is not None and Path(args.root).is_symlink():
+        print(f"gate: the root {args.root} is a symlink; pass its real path", file=sys.stderr)
+        return 2
 
     policy_text = None
     if args.policy_ref is not None:
@@ -1000,32 +1039,40 @@ def main(argv: list[str] | None = None) -> int:
     _print_summary(summary, record, out, wrote=not args.dry_run, ctx=ctx, show_floor=args.show_floor)
 
     unsigned: list[str] = []
-    if args.require_signed_decisions:
+    if args.require_signed_decisions and args.policy_ref is None:
+        # Without a trusted ref every decision in the record is checked. With
+        # one, decisions already on the trusted ref were checked when they
+        # merged, and the change's own proposals were checked above, so a squash
+        # or rebase merge does not erase them.
         try:
-            signers = signatures.allowed_signers(root, args.policy_ref)
+            signers = signatures.allowed_signers(root, None)
             unsigned = signatures.unsigned_decisions(record, root, signers, args.head)
         except signatures.SignatureError as exc:
             print(f"gate: {exc}", file=sys.stderr)
             return 2
-        if args.policy_ref is None:
-            print("gate: allowed_signers was read from the working tree; pass --policy-ref so the "
-                  "change cannot add its own signer", file=sys.stderr)
+        print("gate: allowed_signers was read from the working tree; pass --policy-ref so the "
+              "change cannot add its own signer", file=sys.stderr)
+
+    waived = set(args.waive)
+    failures = enforcement_failures(summary, waived, rejected, unsigned) if args.enforce else []
+    verdict = ("fail" if failures else "pass") if args.enforce else "advisory"
 
     if not args.dry_run:
         manifest = write_manifest(root, read, args.base, args.head, changed, deleted, summary,
-                                  fresh or on_disk, args.policy_ref)
+                                  fresh or on_disk, args.policy_ref,
+                                  {"verdict": verdict, "waived": sorted(waived), "rejected": rejected,
+                                   "unsigned": unsigned, "failures": failures})
         print(f"gate: manifest written to {manifest}", file=sys.stderr)
 
     if args.enforce:
-        waived = set(args.waive)
         for w in sorted(waived):
             print(f"gate: enforce: {w} waived by the operator for this run", file=sys.stderr)
-        failures = enforcement_failures(summary, waived, rejected, unsigned)
         if failures:
             for msg in failures:
-                print(f"gate: enforce: FAIL: {msg}", file=sys.stderr)
+                print(f"gate: enforce: FAIL: {_safe(msg)}", file=sys.stderr)
             return ENFORCE_FAILED
-        print("gate: enforce: pass", file=sys.stderr)
+        print("gate: enforce: pass (every counted blocker is resolved; model review and imported "
+              "findings are assertions, not proof)", file=sys.stderr)
     return 0
 
 

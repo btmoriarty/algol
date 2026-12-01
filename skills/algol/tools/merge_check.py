@@ -47,12 +47,17 @@ def compare(root: Path, manifest: dict, commit: str, against: str | None = None)
     if not manifest.get("head"):
         return ["the manifest is from an unpinned working-tree run; run the gate with --head or "
                 "--staged so the review is bound to fixed objects"]
+    verdict = manifest.get("verdict")
+    if verdict != "pass":
+        return [f"the reviewed run did not pass (verdict: {verdict or 'not recorded'}); a merge can match "
+                "only a review that ran with --enforce and passed"]
     against = against or f"{commit}^1"
     proc = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "-z", "--relative", "--no-renames",
                            against, commit], capture_output=True, text=True, errors="surrogateescape")
     if proc.returncode != 0:
         return [f"git diff {against} {commit} failed: {proc.stderr.strip()}"]
-    merged = {n for n in proc.stdout.split("\0") if n and not n.startswith(".algol/runs/")}
+    merged = {n for n in proc.stdout.split("\0") if n and not n.startswith(".algol/runs/")
+              and n not in (".algol/record.json", ".algol/events.jsonl")}
     reviewed = set(manifest.get("files", {})) | set(manifest.get("deleted", []))
     out = []
     for rel in sorted(merged - reviewed):
@@ -68,6 +73,12 @@ def compare(root: Path, manifest: dict, commit: str, against: str | None = None)
         elif now != blob:
             out.append(f"{rel} merged with content the gate did not review ({(now or 'absent')[:12]} "
                        f"vs reviewed {blob[:12]})")
+        reviewed_mode = manifest.get("modes", {}).get(rel)
+        if reviewed_mode:
+            ls = subprocess.run(["git", "-C", str(root), "ls-tree", commit, "--", rel], capture_output=True, text=True)
+            merged_mode = ls.stdout.split(" ", 1)[0] if ls.returncode == 0 and ls.stdout else None
+            if merged_mode and merged_mode != reviewed_mode:
+                out.append(f"{rel} merged with mode {merged_mode}; the review saw {reviewed_mode}")
     for rel in manifest.get("deleted", []):
         if changed_mod.blob_at(root, commit, rel) is not None:
             out.append(f"{rel} was reviewed as deleted but exists in the merge")
@@ -85,6 +96,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     path = latest_manifest(args.root) if args.latest else args.manifest
+    if args.latest:
+        print("merge_check: --latest reads the newest manifest in the working tree, which anyone who can "
+              "write the checkout can forge; pass --manifest from a store the author cannot write",
+              file=sys.stderr)
     if path is None or not path.is_file():
         print("merge_check: no manifest found", file=sys.stderr)
         return 2

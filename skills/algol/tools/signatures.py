@@ -12,15 +12,19 @@ The allowed-signers file is `.algol/allowed_signers`, in git's
 gpg.ssh.allowedSignersFile format. Read it from a trusted ref (the gate's
 --policy-ref) so a change cannot add its own signer.
 
-An event line that is not committed yet, or is in an unsigned commit, or is
-signed by a key not in the file, does not count. GPG-signed commits are checked
-by git's usual gpg configuration; the allowed-signers file applies to SSH keys.
+An event line that is not committed yet, is in an unsigned commit, is signed
+with anything other than SSH, or is signed by a key not in the file, does not
+count. The check pins git's signing programs and ignores global and system git
+configuration, so a repository cannot point verification at a program that
+always says yes.
 
 Floor: Python 3.11+, stdlib only; requires git.
 """
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -78,18 +82,41 @@ def event_commits(root: Path, rev: str | None) -> list[tuple[str, dict]]:
     return out
 
 
+# Configuration that would let the repository or the user change how a signature
+# is checked. Each is pinned on the command line, which overrides every config
+# file, and the global and system files are not read at all.
+_NEUTRAL_GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def _is_ssh_signed(root: Path, sha: str) -> bool:
+    """True when the commit carries an SSH signature. Only SSH signatures are
+    checked against allowed_signers; any other format is refused rather than
+    handed to a gpg program the repository could configure."""
+    proc = subprocess.run(["git", "-C", str(root), "cat-file", "commit", sha], capture_output=True,
+                          text=True, errors="replace", env={**os.environ, **_NEUTRAL_GIT_ENV})
+    return proc.returncode == 0 and "gpgsig -----BEGIN SSH SIGNATURE-----" in proc.stdout
+
+
 def verified_commits(root: Path, shas: set[str], signers: str) -> set[str]:
-    """The subset of commits whose signature git verifies against `signers`."""
+    """The subset of commits whose SSH signature git verifies against `signers`,
+    with the signing programs pinned and global and system git config ignored."""
     good: set[str] = set()
+    ssh_keygen = shutil.which("ssh-keygen") or "ssh-keygen"
     with tempfile.NamedTemporaryFile("w", suffix="-allowed_signers", delete=False) as fh:
         fh.write(signers)
         signers_file = fh.name
     try:
         for sha in shas:
-            if set(sha) == {"0"}:
+            if set(sha) == {"0"} or not _is_ssh_signed(root, sha):
                 continue
-            proc = subprocess.run(["git", "-C", str(root), "-c", f"gpg.ssh.allowedSignersFile={signers_file}",
-                                   "verify-commit", sha], capture_output=True)
+            proc = subprocess.run(
+                ["git", "-C", str(root),
+                 "-c", f"gpg.ssh.allowedSignersFile={signers_file}",
+                 "-c", f"gpg.ssh.program={ssh_keygen}",
+                 "-c", "gpg.ssh.revocationFile=",
+                 "-c", "gpg.program=false", "-c", "gpg.openpgp.program=false", "-c", "gpg.x509.program=false",
+                 "verify-commit", sha],
+                capture_output=True, env={**os.environ, **_NEUTRAL_GIT_ENV})
             if proc.returncode == 0:
                 good.add(sha)
     finally:
