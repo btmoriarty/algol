@@ -27,6 +27,8 @@
 #   ALGOL_MODEL_COMMAND   a model command with no tools, for policy-review; when it
 #                         is unset, policy-review fails the check unless ALGOL_WAIVE
 #                         names it
+#   ALGOL_QUALIFICATION   path to a committed qualify.py result; the check fails unless
+#                         it qualifies ALGOL_MODEL_COMMAND for the current prompt
 # Repository secret, only if ALGOL_MODEL_COMMAND is set:
 #   ANTHROPIC_API_KEY     passed to the model command and nothing else
 
@@ -98,6 +100,7 @@ jobs:
           REQUIRE_SIGNED: ${{ vars.ALGOL_REQUIRE_SIGNED }}
           WAIVE: ${{ vars.ALGOL_WAIVE }}
           MODEL_COMMAND: ${{ vars.ALGOL_MODEL_COMMAND }}
+          QUALIFICATION: ${{ vars.ALGOL_QUALIFICATION }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           set -- --root "$PWD" --compiled "$PWD/.algol/compiled" \
@@ -108,4 +111,5 @@ jobs:
             set -- "$@" --run-policy-review "$MODEL_COMMAND" --model-env ANTHROPIC_API_KEY
           fi
           # With no model command, policy-review fails the check unless ALGOL_WAIVE names it.
+          if [ -n "$QUALIFICATION" ]; then set -- "$@" --require-qualification "$QUALIFICATION"; fi
           python3 "$RUNNER_TEMP/algol/skills/algol/tools/gate.py" "$@"

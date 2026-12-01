@@ -72,6 +72,13 @@ attack it closes.
   the gate. A change routed to one of them fails until it is waived with
   `ALGOL_WAIVE`. Waive deliberately: every waiver is printed in the log.
 
+## Qualifying the model command
+
+Before relying on a model command in CI, measure it with `qualify.py` (see
+`references/qualification.md`), commit the result under `.algol/`, and set
+`ALGOL_QUALIFICATION` to its path. The check then fails if the command or the
+prompt template changes without a new qualification.
+
 ## Engagement
 
 `--engagement` raises a finding when a governance, secret or injection decision

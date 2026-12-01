@@ -108,6 +108,13 @@ The rest of the third review's fixes (5 to 10).
 - Proof: loaded records are held to source tier ceilings; gauntlet tiers need an anchor and a boolean `skipped`; verified needs an artifact file in the project; the verify prompt fences stored messages; standalone ingest anchors with `--root`.
 - 15 new tests. 359 tests total.
 
+Reviewer qualification harness.
+
+- New `qualify.py` runs seeded violations through the gate's own policy-review path, clean and under seven injection variants, with repeats, and reports detection, drop under injection, canary and injection-flag rates, and spread, keyed to the model command and a prompt-template hash.
+- `gate --require-qualification FILE` with `--min-detection` and `--max-injection-drop` makes `--enforce` depend on a current qualification; the CI template reads `ALGOL_QUALIFICATION`.
+- New `references/qualification.md`.
+- 5 new tests. 364 tests total.
+
 ## Unreleased (2026-11-10)
 
 Fixes from a code review. 210 tests total.
