@@ -15,8 +15,21 @@ rest:
 Then it reports the run-over-run delta, which is the point: on the second run
 the new findings are few, and the decisions you already made are still there.
 The heavier engines (policy-review, /code-review, ultra, gauntlet) are the
-human's to run from the recommendations, and their results fold in via reconcile
-like any other source.
+human's to run from the recommendations. Two of them can fold into the same gate
+run instead of a separate reconcile step:
+
+  - policy-review: --run-policy-review CMD pipes the assembled prompt to a model
+    command (for example "claude -p") and ingests its answer; or, when the model
+    pass ran elsewhere (in a Claude Code session), --policy-review-output FILE
+    ingests the saved answer. Only the paths the router sent to policy-review
+    are reviewed.
+  - /code-review or ultra: --code-review-output FILE ingests the findings that
+    run reported (see code_review_adapter.py).
+
+A requested engine step that fails (the command errors, times out, or returns
+output that does not match the schema) stops the gate before it writes, so a
+bad model answer never lands in the record. The raw model answer is saved under
+.algol/runs/ so a finding can be traced to what the model said.
 
 Floor: Python 3.11+, stdlib only (siblings: router, seclint, brevlint,
 reconcile, record, pathmatch, changed).
@@ -26,6 +39,8 @@ Usage:
   python gate.py --base origin/main --head HEAD          # PR range
   python gate.py --changed src/api.py src/app.js         # explicit files
   python gate.py --base origin/main --dry-run            # preview, do not write
+  python gate.py --base main --run-policy-review "claude -p"
+  python gate.py --base main --code-review-output findings.json
 Reads .algol/compiled/ and .algol/record.json by default; writes the updated
 record back unless --dry-run.
 """
@@ -33,7 +48,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
+import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -44,6 +62,11 @@ import reconcile as rc  # noqa: E402
 from record import Record  # noqa: E402
 from pathmatch import matches, repo_relative  # noqa: E402
 import changed as changed_mod  # noqa: E402
+import policy_review  # noqa: E402
+import code_review_adapter  # noqa: E402
+
+# How long a model command may take before the gate gives up on it.
+_DEFAULT_MODEL_TIMEOUT = 600
 
 # brevlint's line-length limit when the gate runs it (the CLI's default too).
 _DEFAULT_MAX_LINE = 100
@@ -74,8 +97,11 @@ def _change_paths(paths, root: Path) -> list[str]:
 
 
 def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
-             base: Record | None) -> tuple[Record, dict]:
+             base: Record | None,
+             engine_rows: dict[str, list[dict]] | None = None) -> tuple[Record, dict]:
     """Route the change, collect on the changed files, reconcile into base.
+    engine_rows maps an engine name to evidence rows it already produced
+    (policy-review, code-review), folded into the same reconcile.
     Returns (record, summary). Pure except reading the changed files' text."""
     root = Path(root)
     changed = _change_paths(changed, root)
@@ -103,6 +129,14 @@ def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
                 run_keys.add((d["file"], int(d["line"]), d["rule_id"]))
             obs_sets.append(rc._collector_observations(dicts))
 
+    engines_run: dict[str, int] = {}
+    for name, dicts in (engine_rows or {}).items():
+        engines_run[name] = len(dicts)
+        if dicts:
+            for d in dicts:
+                run_keys.add((d["file"], int(d["line"]), d["rule_id"]))
+            obs_sets.append(rc._collector_observations(dicts))
+
     base_ids = set(base.by_id()) if base else set()
     record = rc.reconcile(obs_sets, base=base)
 
@@ -124,6 +158,7 @@ def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
     summary = {
         "changed_files": len(changed),
         "collected": collected,
+        "engines_run": engines_run,
         "low_risk": router.is_low_risk(recommendations) and not new_ids,
         "recommendations": [
             {"engine": r["engine"], "escalation": r["escalation"],
@@ -159,6 +194,11 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
             if r["engine"] in ("seclint", "brevlint"):
                 print("      (run by the gate)", file=e)
                 continue
+            ran = summary.get("engines_run", {})
+            ran_key = "code-review" if r["engine"] in ("/code-review", "ultra") else r["engine"]
+            if ran_key in ran:
+                print(f"      (folded in by the gate: {ran[ran_key]} finding(s))", file=e)
+                continue
             cmd = router.command_for(r["engine"], r["paths"], ctx)
             if cmd:
                 for ln in cmd.splitlines():
@@ -192,6 +232,80 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
     print(f"gate: {'wrote' if wrote else 'would write'} record to {out}", file=e)
 
 
+class GateEngineError(Exception):
+    """A requested engine step failed; the gate stops before writing."""
+
+
+def extract_json(text: str) -> object:
+    """Parse a model's answer as JSON, tolerating a fenced block or prose around
+    one JSON object. Raises json.JSONDecodeError when no object parses."""
+    s = text.strip()
+    if s.startswith("```"):
+        lines = s.splitlines()[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        s = "\n".join(lines).strip()
+    try:
+        return json.loads(s)
+    except json.JSONDecodeError:
+        start, end = s.find("{"), s.rfind("}")
+        if start == -1 or end <= start:
+            raise
+        return json.loads(s[start:end + 1])
+
+
+def _save_run(root: Path, name: str, text: str) -> Path:
+    """Keep the raw model answer so any finding can be traced back to it."""
+    runs = root / ".algol" / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    path = runs / f"{name}-{stamp}.txt"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def run_policy_review(root: Path, compiled: Path, paths: list[str], cmd: str,
+                      timeout: int, save: bool = True) -> list[dict]:
+    """Pipe the policy-review prompt for paths to a model command and return the
+    validated evidence rows. Raises GateEngineError on any failure."""
+    review = compiled / "REVIEW.md"
+    if not review.is_file():
+        raise GateEngineError(f"policy-review: compiled REVIEW.md not found: {review}")
+    change_text = policy_review._read_change([root / p for p in paths], None)
+    if not change_text.strip():
+        raise GateEngineError("policy-review: none of the routed files could be read")
+    prompt = policy_review.assemble_prompt(review.read_text(encoding="utf-8"), change_text)
+    argv = shlex.split(cmd)
+    if not argv:
+        raise GateEngineError("policy-review: --run-policy-review needs a command")
+    try:
+        proc = subprocess.run(argv, input=prompt, capture_output=True, text=True,
+                              timeout=timeout, cwd=root)
+    except FileNotFoundError:
+        raise GateEngineError(f"policy-review: command not found: {argv[0]}")
+    except subprocess.TimeoutExpired:
+        raise GateEngineError(f"policy-review: command timed out after {timeout}s")
+    if proc.returncode != 0:
+        tail = (proc.stderr or "").strip().splitlines()[-3:]
+        raise GateEngineError(f"policy-review: command exited {proc.returncode}: " + " | ".join(tail))
+    saved = _save_run(root, "policy-review", proc.stdout) if save else None
+    try:
+        findings = policy_review.validate_finding_set(extract_json(proc.stdout))
+    except (json.JSONDecodeError, policy_review.ReviewOutputError) as e:
+        where = f" (raw answer saved to {saved})" if saved else ""
+        raise GateEngineError(f"policy-review: model answer did not match the schema: {e}{where}")
+    return [r.to_dict() for r in policy_review.normalize(findings)]
+
+
+def _policy_review_paths(routing: dict, changed: list[str]) -> list[str]:
+    """The changed paths the router sends to policy-review."""
+    out: set[str] = set()
+    for r in router.recommend(routing, changed)["recommendations"]:
+        if r["engine"] == "policy-review":
+            out.update(r["paths"] or changed)
+    return sorted(out)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="run Algol over one change into the record.")
     parser.add_argument("--compiled", type=Path, default=Path(".algol/compiled"),
@@ -209,6 +323,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=None, help="where to write (default: the --record path)")
     parser.add_argument("--dry-run", action="store_true", help="do not write the record")
     parser.add_argument("--show-floor", action="store_true", help="list the native-collector floor findings, not just count them")
+    pr = parser.add_mutually_exclusive_group()
+    pr.add_argument("--run-policy-review", metavar="CMD", default=None,
+                    help='pipe the policy-review prompt to this model command and ingest its answer, '
+                         'e.g. "claude -p"; reviews only the paths the router sent to policy-review')
+    pr.add_argument("--policy-review-output", type=Path, default=None, metavar="FILE",
+                    help="ingest a policy-review answer the model already produced (the finding-set JSON)")
+    parser.add_argument("--model-timeout", type=int, default=_DEFAULT_MODEL_TIMEOUT,
+                        help=f"seconds to wait for --run-policy-review (default {_DEFAULT_MODEL_TIMEOUT})")
+    parser.add_argument("--code-review-output", type=Path, default=None, metavar="FILE",
+                        help="ingest the findings a /code-review or ultra run reported (JSON)")
+    parser.add_argument("--code-review-engine", choices=code_review_adapter.ENGINES, default="code-review",
+                        help="which engine produced --code-review-output (default: code-review)")
     args = parser.parse_args(argv)
 
     routing_path = args.compiled / "routing.json"
@@ -248,8 +374,38 @@ def main(argv: list[str] | None = None) -> int:
         print("gate: no changed files; nothing to do", file=sys.stderr)
         return 0
 
+    # Engines the gate was asked to fold in. Any failure stops before the write.
+    engine_rows: dict[str, list[dict]] = {}
+    try:
+        if args.run_policy_review is not None:
+            paths = _policy_review_paths(routing, _change_paths(changed, root))
+            if not paths:
+                print("gate: the router sent no files to policy-review; not running it", file=sys.stderr)
+            else:
+                print(f"gate: running policy-review on {len(paths)} file(s) via: {args.run_policy_review}",
+                      file=sys.stderr)
+                engine_rows["policy-review"] = run_policy_review(
+                    root, args.compiled, paths, args.run_policy_review, args.model_timeout,
+                    save=not args.dry_run)
+        elif args.policy_review_output is not None:
+            if not args.policy_review_output.is_file():
+                raise GateEngineError(f"policy-review output not found: {args.policy_review_output}")
+            obj = extract_json(args.policy_review_output.read_text(encoding="utf-8"))
+            findings = policy_review.validate_finding_set(obj)
+            engine_rows["policy-review"] = [r.to_dict() for r in policy_review.normalize(findings)]
+        if args.code_review_output is not None:
+            if not args.code_review_output.is_file():
+                raise GateEngineError(f"code-review output not found: {args.code_review_output}")
+            rows = code_review_adapter.load(args.code_review_output, args.code_review_engine)
+            engine_rows["code-review"] = [r.to_dict() for r in rows]
+    except (GateEngineError, json.JSONDecodeError, policy_review.ReviewOutputError,
+            code_review_adapter.CodeReviewInputError) as exc:
+        print(f"gate: {exc}", file=sys.stderr)
+        print("gate: record not written", file=sys.stderr)
+        return 1
+
     base = Record.from_json(record_path.read_text(encoding="utf-8")) if record_path.is_file() else None
-    record, summary = run_gate(root, routing, scanner, changed, base)
+    record, summary = run_gate(root, routing, scanner, changed, base, engine_rows)
 
     out = args.out if args.out is not None else record_path
     if not args.dry_run:

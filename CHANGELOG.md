@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased (2026-12-01)
+
+Three barriers to daily use, found in a first-run trial on a real repository.
+
+- The gate can run policy-review in the same pass. `--run-policy-review "<model command>"` pipes the assembled prompt to the command (for example `claude -p`), reviews only the paths the router sent to policy-review, and ingests the answer. `--policy-review-output FILE` ingests an answer produced elsewhere, such as in a Claude Code session. Answers wrapped in a code fence or surrounded by prose are accepted. The raw answer is saved under `.algol/runs/`. A command that fails, times out, or returns output that does not match the schema stops the gate before it writes.
+- New `code_review_adapter.py` turns `/code-review` and `ultra` findings into evidence rows, so they no longer have to be typed in by hand. Rows key on the finding's category, not its wording, so a rerun matches the same finding. A CONFIRMED verdict raises the recorded confidence, never the tier. The gate folds them in with `--code-review-output FILE` (`--code-review-engine ultra` for ultra).
+- The router's commands for policy-review, `/code-review` and `ultra` now say how to fold the result back in.
+- init prints the gate's absolute path as the next step. It used to print a path relative to the Algol clone, which failed inside the user's project.
+- SKILL.md tells a Claude Code session how to fold policy-review and `/code-review` results into the record.
+- 14 new tests. 225 tests total.
+
 ## Unreleased (2026-11-10)
 
 Fixes from a code review. 210 tests total.

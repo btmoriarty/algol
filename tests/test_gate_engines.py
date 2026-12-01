@@ -1,0 +1,195 @@
+"""Tests for the engines the gate can fold in, the /code-review adapter, and the
+init hint.
+
+These cover the three first-run barriers found on 2026-12-01: the deeper
+engines were manual (prompt, paste, save, ingest), /code-review findings had to
+be typed in as rows by hand, and init's next-step command used a path relative
+to the Algol clone, so it failed inside the user's own project.
+
+Run: python -m unittest discover -s tests
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+TOOLS = REPO / "skills" / "algol" / "tools"
+sys.path.insert(0, str(TOOLS))
+
+import gate  # noqa: E402
+import code_review_adapter as cra  # noqa: E402
+import init as init_mod  # noqa: E402
+from quiet import silence as setUpModule, restore as tearDownModule  # noqa: E402,F401
+
+
+ROUTING = {
+    "default": "skip",
+    "standards": [{"axis": "security", "engine": "policy-review", "paths": ["**/*.py"]}],
+    "undo_cost": [],
+}
+SCANNER = {"collectors": {}}
+
+GOOD_ANSWER = {
+    "finding_set": 1,
+    "findings": [{
+        "file": "a.py", "line": 1, "axis": "security",
+        "evidence": "eval(user_input)", "message": "evaluates untrusted input",
+        "confidence": 0.7,
+    }],
+}
+
+
+def project(tmp: str) -> tuple[Path, Path]:
+    root = Path(tmp)
+    comp = root / ".algol" / "compiled"
+    comp.mkdir(parents=True)
+    (comp / "routing.json").write_text(json.dumps(ROUTING))
+    (comp / "scanner-rules.json").write_text(json.dumps(SCANNER))
+    (comp / "REVIEW.md").write_text("# Standards\n\n- security: never evaluate untrusted input\n")
+    (root / "a.py").write_text("x = eval(user_input)\n")
+    return root, comp
+
+
+def fake_model(root: Path, answer: str, exit_code: int = 0) -> str:
+    """A stand-in model command: reads the prompt on stdin, prints answer."""
+    script = root / "fake_model.py"
+    script.write_text(
+        "import sys\n"
+        "prompt = sys.stdin.read()\n"
+        "assert 'Declared standards' in prompt\n"
+        f"sys.stdout.write({answer!r})\n"
+        f"sys.exit({exit_code})\n"
+    )
+    return f"{sys.executable} {script}"
+
+
+def gate_args(root: Path, comp: Path, *extra: str) -> list[str]:
+    return ["--compiled", str(comp), "--root", str(root), "--changed", "a.py",
+            "--record", str(root / ".algol" / "record.json"), *extra]
+
+
+class TestRunPolicyReview(unittest.TestCase):
+    def test_fenced_answer_folds_into_record_as_heuristic(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, comp = project(tmp)
+            answer = "Here you go:\n```json\n" + json.dumps(GOOD_ANSWER) + "\n```\n"
+            code = gate.main(gate_args(root, comp, "--run-policy-review", fake_model(root, answer)))
+            self.assertEqual(code, 0)
+            obj = json.loads((root / ".algol" / "record.json").read_text())
+            claims = [f["claim"] for f in obj["findings"]]
+            self.assertIn("policy-review/security", claims)
+            self.assertTrue(all(f["status"] == "heuristic" for f in obj["findings"]))
+            runs = list((root / ".algol" / "runs").glob("policy-review-*.txt"))
+            self.assertEqual(len(runs), 1)  # the raw answer is kept
+
+    def test_bad_answer_stops_before_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, comp = project(tmp)
+            code = gate.main(gate_args(root, comp, "--run-policy-review", fake_model(root, "no json here")))
+            self.assertEqual(code, 1)
+            self.assertFalse((root / ".algol" / "record.json").exists())
+
+    def test_failing_command_stops_before_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, comp = project(tmp)
+            cmd = fake_model(root, json.dumps(GOOD_ANSWER), exit_code=3)
+            self.assertEqual(gate.main(gate_args(root, comp, "--run-policy-review", cmd)), 1)
+            self.assertFalse((root / ".algol" / "record.json").exists())
+
+    def test_missing_command_stops_before_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, comp = project(tmp)
+            code = gate.main(gate_args(root, comp, "--run-policy-review", "no-such-model-command-xyz"))
+            self.assertEqual(code, 1)
+            self.assertFalse((root / ".algol" / "record.json").exists())
+
+    def test_saved_answer_folds_in(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, comp = project(tmp)
+            saved = root / "answer.json"
+            saved.write_text(json.dumps(GOOD_ANSWER))
+            code = gate.main(gate_args(root, comp, "--policy-review-output", str(saved)))
+            self.assertEqual(code, 0)
+            obj = json.loads((root / ".algol" / "record.json").read_text())
+            self.assertIn("policy-review/security", [f["claim"] for f in obj["findings"]])
+
+    def test_only_routed_paths_are_reviewed(self) -> None:
+        paths = gate._policy_review_paths(ROUTING, ["a.py", "README.md"])
+        self.assertEqual(paths, ["a.py"])
+
+
+class TestCodeReviewAdapter(unittest.TestCase):
+    FINDINGS = {"findings": [
+        {"file": "a.py", "line": 1, "summary": "eval on user input", "category": "correctness",
+         "failure_scenario": "input '__import__(\"os\")' runs code", "verdict": "CONFIRMED"},
+        {"file": "a.py", "line": 1, "summary": "second issue on the same line", "category": "correctness"},
+        {"file": "b.py", "line": 4, "summary": "unused helper", "category": "Simplification"},
+    ]}
+
+    def test_rows_key_on_category_not_wording(self) -> None:
+        rows = cra.normalize(cra.validate(self.FINDINGS))
+        ids = sorted(r.rule_id for r in rows)
+        self.assertEqual(ids, ["code-review/correctness", "code-review/correctness-2",
+                               "code-review/simplification"])
+
+    def test_verdict_sets_confidence_not_tier(self) -> None:
+        rows = cra.normalize(cra.validate(self.FINDINGS))
+        by_line = {(r.file, r.rule_id): r for r in rows}
+        self.assertEqual(by_line[("a.py", "code-review/correctness")].confidence, 0.8)
+        self.assertEqual(by_line[("b.py", "code-review/simplification")].confidence, 0.6)
+
+    def test_ultra_prefix(self) -> None:
+        rows = cra.normalize(cra.validate(self.FINDINGS["findings"]), engine="ultra")
+        self.assertTrue(all(r.rule_id.startswith("ultra/") for r in rows))
+
+    def test_rejects_missing_summary(self) -> None:
+        with self.assertRaises(cra.CodeReviewInputError):
+            cra.validate([{"file": "a.py", "line": 1}])
+
+    def test_rejects_unknown_verdict(self) -> None:
+        with self.assertRaises(cra.CodeReviewInputError):
+            cra.validate([{"file": "a.py", "summary": "x", "verdict": "SURE"}])
+
+    def test_gate_folds_code_review_findings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, comp = project(tmp)
+            path = root / "findings.json"
+            path.write_text(json.dumps(self.FINDINGS))
+            code = gate.main(gate_args(root, comp, "--code-review-output", str(path)))
+            self.assertEqual(code, 0)
+            obj = json.loads((root / ".algol" / "record.json").read_text())
+            claims = sorted(f["claim"] for f in obj["findings"])
+            self.assertIn("code-review/correctness", claims)
+            self.assertTrue(all(f["status"] == "heuristic" for f in obj["findings"]))
+
+    def test_gate_rejects_bad_findings_without_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, comp = project(tmp)
+            path = root / "findings.json"
+            path.write_text(json.dumps([{"file": "a.py"}]))
+            self.assertEqual(gate.main(gate_args(root, comp, "--code-review-output", str(path))), 1)
+            self.assertFalse((root / ".algol" / "record.json").exists())
+
+
+class TestInitHint(unittest.TestCase):
+    def test_next_step_names_an_absolute_gate_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = init_mod.main(["--root", tmp, "--project", "demo"])
+            self.assertEqual(code, 0)
+            hint = [ln for ln in buf.getvalue().splitlines() if "gate.py" in ln]
+            self.assertEqual(len(hint), 1)
+            gate_path = hint[0].split()[1]
+            self.assertTrue(Path(gate_path).is_absolute())
+            self.assertTrue(Path(gate_path).is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

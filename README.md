@@ -31,10 +31,22 @@ python skills/algol/tools/init.py --root . --project myapp --compile
 python skills/algol/tools/gate.py --base main
 ```
 
+Run both from your project root, with the path to your Algol clone in place of
+`skills/algol/tools` if the clone lives elsewhere (init prints the full path).
+
 `init` drops the strong starter policy, which already routes the high-undo-cost
 surfaces (auth, migrations, money, public API, infra, CI) to a deeper engine, so
 the first run is useful before you have tuned anything. `gate` runs a change
-through it. The lower-level tools compose too:
+through it. To fold the deeper engines into the same run:
+
+```
+python skills/algol/tools/gate.py --base main --run-policy-review "claude -p"
+python skills/algol/tools/gate.py --base main --code-review-output findings.json
+```
+
+The first pipes the policy-review prompt to a model command and ingests its
+answer; the second ingests the findings a `/code-review` run reported. A failed
+or malformed answer stops the gate before it writes the record. The lower-level tools compose too:
 
 ```
 python skills/algol/tools/compile_policy.py .algol/policy.toml

@@ -18,6 +18,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import shlex
 import sys
 from pathlib import Path
 
@@ -74,8 +75,12 @@ def main(argv: list[str] | None = None) -> int:
         for p in written:
             print(f"init: compiled {p}")
 
-    print("init: next, edit .algol/policy.toml for your repo, then run the gate on a change:")
-    print("  python skills/algol/tools/gate.py --base <main>")
+    # Print the gate's absolute path: init runs inside the user's project, so a
+    # path relative to the Algol clone would not resolve from there.
+    gate = shlex.quote(str(Path(__file__).resolve().parent / "gate.py"))
+    print("init: next, edit .algol/policy.toml for your repo, then run the gate on a change")
+    print("  from the project root:")
+    print(f"  python3 {gate} --base main")
     return 0
 
 

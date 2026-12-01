@@ -117,11 +117,16 @@ def command_for(engine: str, paths, ctx: dict) -> str | None:
     if engine == "brevlint":
         return f"python {tools}/brevlint.py --root {root} {p}"
     if engine == "policy-review":
-        return f"python {tools}/policy_review.py prompt --review {compiled}/REVIEW.md --changed {p} --out prompt.txt"
+        return (f"python {tools}/policy_review.py prompt --review {compiled}/REVIEW.md --changed {p} --out prompt.txt\n"
+                f'# or let the gate run it: add --run-policy-review "claude -p" to the gate command')
     if engine == "/code-review":
-        return f"/code-review {p}"
+        return (f"/code-review {p}\n"
+                f"# then save the findings it reports as JSON and add "
+                f"--code-review-output <findings>.json to the gate command")
     if engine == "ultra":
-        return f"/code-review ultra {p}"
+        return (f"/code-review ultra {p}\n"
+                f"# then save the findings it reports as JSON and add "
+                f"--code-review-output <findings>.json --code-review-engine ultra to the gate command")
     if engine == "gauntlet":
         return (f"# run gauntlet on: {p}\n"
                 f"# then: python {tools}/verify.py ingest <run>.json --finding <id> --engine gauntlet")

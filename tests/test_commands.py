@@ -63,8 +63,19 @@ class TestCommandFor(unittest.TestCase):
         self.assertIn("a.py", cmd)
 
     def test_slash_commands(self) -> None:
-        self.assertEqual(router.command_for("/code-review", ["a.py"], CTX), "/code-review a.py")
-        self.assertEqual(router.command_for("ultra", ["a.py"], CTX), "/code-review ultra a.py")
+        cr = router.command_for("/code-review", ["a.py"], CTX).splitlines()
+        self.assertEqual(cr[0], "/code-review a.py")
+        self.assertTrue(cr[1].startswith("#"))
+        self.assertIn("--code-review-output", cr[1])
+        ul = router.command_for("ultra", ["a.py"], CTX).splitlines()
+        self.assertEqual(ul[0], "/code-review ultra a.py")
+        self.assertIn("--code-review-engine ultra", ul[1])
+
+    def test_policy_review_offers_the_gate_run(self) -> None:
+        lines = router.command_for("policy-review", ["a.py"], CTX).splitlines()
+        self.assertIn("policy_review.py prompt", lines[0])
+        self.assertTrue(lines[1].startswith("#"))
+        self.assertIn("--run-policy-review", lines[1])
 
     def test_external_engine_is_a_how_to(self) -> None:
         cmd = router.command_for("gauntlet", ["a.py"], CTX)
