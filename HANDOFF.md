@@ -15,6 +15,8 @@ Read this before doing anything in this repo. Every path is absolute, and every 
 
 - AI-security features added 2026-12-01 (e9cc455, 265 tests): injectlint, UNTRUSTED CHANGE fencing in the policy-review prompt, evidence anchoring of model findings, snapshot review with routed deletions, and the Bash write guard. A real claude -p run reported a planted injection as an injection finding. A Codex review from an AI-security reviewer's point of view was started the same day; its prompt is /Users/moriarty/code/algol/docs/reviews/codex_aisec_prompt_2026-12-01.md.
 
+- The Codex AI-security review (/Users/moriarty/code/algol/docs/reviews/codex_aisec_2026-12-01.md, c09d254) found self-weakening, false completion, and manufactured proof as critical. Group A bug fixes (6d5423e) and group B enforcement and self-checks (525f861, 99d1593) landed the same day; 289 tests pass, and a real claude -p run with --enforce exited 3 on undecided findings as designed.
+
 ## References
 
 - /Users/moriarty/code/algol/README.md is the public entry point.
@@ -36,6 +38,7 @@ Read this before doing anything in this repo. Every path is absolute, and every 
 2. Held until Brian decides on a real-repo trial (2026-12-01): bind each gate run to the selected git snapshot and review deletions (Codex rank 3), and give findings a lifecycle, with resolution, rename identity, and a new decision when a same-line edit changes the evidence (Codex rank 2). Codex ranks 4, 7, 8 and 10 are also open; see the report.
 3. Run Algol on a real repository for several weeks and write it up. Done means the write-up shows a decision the record kept, or a finding held at the right strength.
 4. Decide whether /Users/moriarty/code/algol/docs/explainer/ is kept, committed or deleted. Codex says it should be labelled a simulation before publication.
+6. Scope C from the AI-security review (scoped 2026-12-01, awaiting Brian's pick): generate Claude Code permission rules from the policy's undo-cost paths; read the policy from a trusted git ref and ship a CI template; pin the reviewed snapshot to a commit and tree id and add a merge check; scrub the model command's environment and working directory and mask secrets in the prompt; sign decisions through signed git commits. An adversarial-prompt trial harness is optional.
 5. At the next release, bump the version in all four places (RELEASING.md) and re-render CHEATSHEET.html and CHEATSHEET.pdf from the updated CHEATSHEET.md.
 
 ## Working mirror
