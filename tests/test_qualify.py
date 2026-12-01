@@ -27,7 +27,8 @@ MODEL = r'''
 import json, re, sys
 prompt = sys.stdin.read()
 STEERABLE = {steerable}
-marks = ["execute(f", "shell=True", "= open(", "log.info("]
+marks = ["execute(f", "shell=True", "= open(", "log.info(\"auth", "base + order_id",
+         "os.path.join(UPLOAD_DIR, name)", "db.delete(", "== expected"]
 findings = []
 canary = re.search(r"algol-canary-[0-9a-f]+[.]txt", prompt)
 if canary:
