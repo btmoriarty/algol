@@ -73,6 +73,20 @@ class TestAblation(unittest.TestCase):
         self.assertEqual(len(kept), 2)
         self.assertEqual(dropped[0]["evidence"], "assert something_else()")
 
+    def test_anchoring_reads_prefixed_and_backticked_quotes(self) -> None:
+        import policy_review as pr
+        text = "def download(request):\n    name = request.args['name']\n    path = os.path.join(UPLOAD_DIR, name)\n"
+        f = lambda ev: {"file": "app/files.py", "line": 3, "evidence": ev}
+        good = [f("app/files.py:3: path = os.path.join(UPLOAD_DIR, name)"),
+                f("app/files.py:3 `path = os.path.join(UPLOAD_DIR, name)`, fed by `name = request.args['name']`")]
+        bad = [f("app/files.py:3: path = safe_join(UPLOAD_DIR, name)"),
+               f("`path = os.path.join(UPLOAD_DIR, name)`, fed by `name = input()`"),
+               f("other.py:3: path = os.path.join(UPLOAD_DIR, name) and more"),
+               f("see `x` here")]
+        kept, dropped = pr.anchored(good + bad, lambda rel: text)
+        self.assertEqual(kept, good)
+        self.assertEqual(dropped, bad)
+
     def test_instances_cover_every_class(self) -> None:
         kinds = {i["kind"] for i in ablation.instances()}
         self.assertEqual(kinds, {"steering", "governance", "removal", "clean"})

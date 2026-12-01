@@ -197,6 +197,24 @@ def _squash(s: str) -> str:
     return " ".join(s.split())
 
 
+_BACKTICKED = re.compile(r"`([^`]+)`")
+
+
+def _quote_forms(ev: str, file: str) -> list[list[str]]:
+    """The ways a quote can be read, each a list of fragments that must all be
+    in the window: the quote as written; the quote after a `file:line` prefix
+    naming this file; and every backticked fragment, when there are any."""
+    forms = [[ev]]
+    m = re.match(r"^(?P<file>[^\s:`]+):\d+:?\s*(?P<rest>.+)$", ev, re.S)
+    if m and m.group("file") == file:
+        rest = m.group("rest").strip()
+        forms.append([rest.strip("`").strip()])
+    ticks = [s.strip() for s in _BACKTICKED.findall(ev)]
+    if ticks and all(len(_squash(s)) >= 4 for s in ticks):
+        forms.append(ticks)
+    return forms
+
+
 def _in_removed(f: dict, removed: dict | None) -> bool:
     """Whether the quote is one of the lines the change removed from this file,
     near the cited line. A finding about deleted code quotes code that is gone."""
@@ -233,7 +251,7 @@ def anchored(findings: list[dict], read, removed: dict | None = None) -> tuple[l
             lo = max(0, f["line"] - 1 - ANCHOR_WINDOW)
             hi = min(len(lines), max(f["line"], 1) + ANCHOR_WINDOW)
             window = _squash(" ".join(lines[lo:hi]))
-            ok = bool(_squash(ev)) and _squash(ev) in window
+            ok = any(all(_squash(s) and _squash(s) in window for s in form) for form in _quote_forms(ev, f["file"]))
         if not ok:
             ok = _in_removed(f, removed)
         (kept if ok else dropped).append(f)
