@@ -103,5 +103,63 @@ class TestPayload(unittest.TestCase):
         self.assertEqual(hooks._file_path_from_payload({}), "")
 
 
+class TestHarnessContract(unittest.TestCase):
+    """The hook JSON follows the current Claude Code contract: decisions and
+    advisory text go under hookSpecificOutput on stdout with exit 0. Stderr on
+    exit 0 never reaches Claude, which is why the old warnings were invisible."""
+
+    WARN = {"decision": "warn", "reason": "db/migrations/1.py is in the 'irreversible' undo-cost class"}
+
+    def test_warning_is_additional_context_without_a_permission_decision(self) -> None:
+        out = hooks.pretooluse_output(self.WARN, block=False)["hookSpecificOutput"]
+        self.assertEqual(out["hookEventName"], "PreToolUse")
+        self.assertIn("irreversible", out["additionalContext"])
+        self.assertNotIn("permissionDecision", out)  # never bypasses the user's permissions
+
+    def test_block_mode_denies_with_reason(self) -> None:
+        out = hooks.pretooluse_output(self.WARN, block=True)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("irreversible", out["permissionDecisionReason"])
+
+    def test_allow_prints_nothing(self) -> None:
+        self.assertIsNone(hooks.pretooluse_output({"decision": "allow"}, block=True))
+
+    def test_post_report_is_additional_context(self) -> None:
+        report = {"file": "a.py", "counts": {"seclint": 1, "brevlint": 0},
+                  "rows": [{"line": 2, "rule_id": "seclint/eval-exec", "message": "eval call"}], "truncated": 0}
+        out = hooks.posttooluse_output(report)["hookSpecificOutput"]
+        self.assertEqual(out["hookEventName"], "PostToolUse")
+        self.assertIn("line 2: seclint/eval-exec", out["additionalContext"])
+
+    def test_clean_post_report_prints_nothing(self) -> None:
+        self.assertIsNone(hooks.posttooluse_output({"file": "a.py", "counts": {"seclint": 0, "brevlint": 0}}))
+
+    def test_collectors_follow_policy_scope(self) -> None:
+        scanner = {"collectors": {"seclint": ["src/**"], "brevlint": ["**/*.md"]}}
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(hooks.collectors_in_scope(os.path.join(d, "src", "a.py"), scanner, d),
+                             frozenset({"seclint"}))
+            self.assertEqual(hooks.collectors_in_scope(os.path.join(d, "LICENSE"), scanner, d), frozenset())
+            self.assertEqual(hooks.collectors_in_scope(os.path.join(d, "x.py"), None, d), hooks.ALL_COLLECTORS)
+
+    def test_cli_end_to_end(self) -> None:
+        import json
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            comp = Path(d) / ".algol" / "compiled"
+            comp.mkdir(parents=True)
+            (comp / "routing.json").write_text(json.dumps(ROUTING))
+            env = {**os.environ, "CLAUDE_PROJECT_DIR": d}
+            env.pop("ALGOL_ROUTING", None)
+            env.pop("ALGOL_GUARD_BLOCK", None)
+            payload = json.dumps({"tool_name": "Write",
+                                  "tool_input": {"file_path": os.path.join(d, "db", "migrations", "1.py")}})
+            proc = subprocess.run([sys.executable, str(REPO / "skills" / "algol" / "tools" / "hooks.py"),
+                                   "pretooluse"], input=payload, capture_output=True, text=True, env=env)
+            self.assertEqual(proc.returncode, 0)
+            out = json.loads(proc.stdout)["hookSpecificOutput"]
+            self.assertIn("additionalContext", out)
+
+
 if __name__ == "__main__":
     unittest.main()

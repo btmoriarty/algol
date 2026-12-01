@@ -69,15 +69,21 @@ def guard_decision(tool_name: str, path: str, routing: dict, root: Path | str | 
     return {"decision": "allow"}
 
 
-def collect_report(path: str, standard_security: str = "security", standard_brevity: str = "brevity") -> dict:
-    """Run the deterministic collectors on one file and summarize. Non-modifying."""
+ALL_COLLECTORS = frozenset({"seclint", "brevlint"})
+
+
+def collect_report(path: str, standard_security: str = "security", standard_brevity: str = "brevity",
+                   collectors: frozenset | set | None = None) -> dict:
+    """Run the deterministic collectors on one file and summarize. Non-modifying.
+    `collectors` limits which run (the policy's scope for this file); None runs both."""
+    enabled = ALL_COLLECTORS if collectors is None else frozenset(collectors)
     p = Path(path)
     try:
         text = p.read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError):
         return {"file": path, "readable": False, "counts": {}, "rows": []}
-    sec = seclint.lint_text(path, text, standard_security, seclint.DEFAULT_RULES)
-    brev = brevlint.lint_text(path, text, standard_brevity, brevlint.DEFAULT_MAX_LINE)
+    sec = seclint.lint_text(path, text, standard_security, seclint.DEFAULT_RULES) if "seclint" in enabled else []
+    brev = brevlint.lint_text(path, text, standard_brevity, brevlint.DEFAULT_MAX_LINE) if "brevlint" in enabled else []
     rows = [r.to_dict() for r in (sec + brev)]
     return {
         "file": path,
@@ -86,6 +92,49 @@ def collect_report(path: str, standard_security: str = "security", standard_brev
         "rows": rows[:MAX_REPORT_ROWS],
         "truncated": max(0, len(rows) - MAX_REPORT_ROWS),
     }
+
+
+def collectors_in_scope(path: str, scanner: dict | None, root: Path | str) -> frozenset:
+    """The collectors the compiled policy points at this file. With no compiled
+    scanner rules, both run, as before; a path outside the repo gets none."""
+    if scanner is None:
+        return ALL_COLLECTORS
+    rel = repo_relative(path, root)
+    if rel is None:
+        return frozenset()
+    return frozenset(name for name, globs in scanner.get("collectors", {}).items()
+                     if name in ALL_COLLECTORS and any(matches(g, rel) for g in globs))
+
+
+def pretooluse_output(decision: dict, block: bool) -> dict | None:
+    """The PreToolUse JSON for a guard decision, in the current Claude Code hook
+    contract. A warning goes to Claude as additionalContext and leaves the
+    permission flow alone (no permissionDecision, so the user's own permission
+    settings still apply). Block mode denies with the reason, which Claude sees.
+    Nothing to say returns None, and the hook prints nothing."""
+    if decision.get("decision") != "warn":
+        return None
+    text = "algol guard: " + decision["reason"]
+    if block:
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                       "permissionDecision": "deny",
+                                       "permissionDecisionReason": text}}
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}}
+
+
+def posttooluse_output(report: dict) -> dict | None:
+    """The PostToolUse JSON for a collector report: advisory additionalContext
+    that Claude sees beside the tool result. Nothing found returns None."""
+    c = report.get("counts", {})
+    if not (c.get("seclint") or c.get("brevlint")):
+        return None
+    lines = [f"algol: {c.get('seclint', 0)} security, {c.get('brevlint', 0)} brevity signal(s) "
+             f"in {report['file']}"]
+    for r in report.get("rows", []):
+        lines.append(f"  line {r['line']}: {r['rule_id']} {r.get('message') or r.get('evidence', '')}".rstrip())
+    if report.get("truncated"):
+        lines.append(f"  (+{report['truncated']} more)")
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(lines)}}
 
 
 def routing_path(root: Path) -> Path:
@@ -116,27 +165,30 @@ def _cmd_pretooluse(payload: dict) -> int:
                          "(run compile_policy.py, or set ALGOL_ROUTING)\n")
         routing = {"undo_cost": []}
     decision = guard_decision(payload.get("tool_name", ""), _file_path_from_payload(payload), routing, root)
-    block = os.environ.get("ALGOL_GUARD_BLOCK") == "1"
-    if decision["decision"] == "warn":
-        sys.stderr.write("algol guard: " + decision["reason"] + "\n")
-        print(json.dumps(decision))
-        return 2 if block else 0  # exit 2 is the block signal in the harness contract
-    print(json.dumps(decision))
-    return 0
+    out = pretooluse_output(decision, block=os.environ.get("ALGOL_GUARD_BLOCK") == "1")
+    if out is not None:
+        print(json.dumps(out))
+    return 0  # the decision travels in the JSON; exit 0 so Claude Code reads it
+
+
+def _load_scanner(root: Path) -> dict | None:
+    path = root / ".algol" / "compiled" / "scanner-rules.json"
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _cmd_posttooluse(payload: dict) -> int:
     path = _file_path_from_payload(payload)
     if not path:
-        print(json.dumps({"decision": "allow"}))
         return 0
-    report = collect_report(path)
-    c = report.get("counts", {})
-    if c.get("seclint") or c.get("brevlint"):
-        sys.stderr.write(
-            f"algol: {c.get('seclint', 0)} security, {c.get('brevlint', 0)} brevity signal(s) in {path}\n"
-        )
-    print(json.dumps(report))
+    root = project_root()
+    scope = collectors_in_scope(path, _load_scanner(root), root)
+    if not scope:
+        return 0
+    out = posttooluse_output(collect_report(path, collectors=scope))
+    if out is not None:
+        print(json.dumps(out))
     return 0
 
 
