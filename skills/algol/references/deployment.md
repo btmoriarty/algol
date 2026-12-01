@@ -28,9 +28,11 @@ attack it closes.
 
 ## What the repository must protect
 
-- **CODEOWNERS with required owner review** for `.algol/**`, `.github/workflows/**`,
-  `.claude/**`, `CLAUDE.md` and `.mcp.json`, with stale approvals dismissed on new
-  commits. Algol raises a governance finding for each of these paths, but the
+- **CODEOWNERS with required owner review** for `.algol/**`, `.github/**`
+  (including the CODEOWNERS file itself), `.claude/**`, `.gitattributes`,
+  `CLAUDE.md`, `AGENTS.md` and `.mcp.json`, with stale approvals dismissed on new
+  commits. Tell owners that a diff to `.algol/record.json` is a security
+  decision. Algol raises a governance finding for each of these paths, but the
   approval that merges a policy or workflow change is GitHub's to enforce.
 - **Branch protection on the target branch**, so the policy, the record and
   `allowed_signers` that the gate trusts can change only through reviewed pull
@@ -63,6 +65,13 @@ attack it closes.
 - **gauntlet, evidence-locked-uat and applying-formal-rigor** cannot run through
   the gate. A change routed to one of them fails until it is waived with
   `ALGOL_WAIVE`. Waive deliberately: every waiver is printed in the log.
+
+## Engagement
+
+`--engagement` raises a finding when a governance, secret or injection decision
+was made in a burst or within seconds of being shown, for a second person to
+confirm. `references/engagement.md` describes the signals and the opt-in canary
+findings that measure whether deciders read what they decide.
 
 ## What a pass means
 

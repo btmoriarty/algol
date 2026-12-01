@@ -85,6 +85,19 @@ Third batch from the same review: deployment.
 - The gate refuses a compiled directory outside the root or reached through a symlink, and does not report drift when routing from a trusted ref with nothing compiled on disk.
 - `enforce: pass` now says that model review and imported findings are assertions.
 
+From the third AI-security review (docs/reviews/fable_aisec3_2026-12-01.md).
+
+- Record edits are checked: the trusted record's decisions must match the trusted log, the change's record edits are read from its own commit against its fork point, an unverified proposal or a removed decision is an `algol/record-change` finding, and an empty digest is never current. Signed decisions now work in the CI template's layout.
+- Proposals are verified against the digest a first pass computes and bring only their disposition.
+- The decision digest covers the evidence of the run it was decided on; model findings bind to the cited line's text, and secrets and masked lines carry a fingerprint. Rollback, key substitution and model rewording no longer slip past or reopen decisions wrongly.
+- `git diff --text` keeps line ranges past NUL bytes and `-diff` attributes; files without ranges count as wholly touched; governance adds `.github/**`, CODEOWNERS, `.gitattributes`, `.gitignore`, `.gitmodules`, `AGENTS.md` and other agent files, case-insensitively; `.algol/runs/` ignores itself.
+- Every policy-review prompt carries a canary; an answer that misses it counts as not run. A real `claude -p` reported it.
+- The prompt shows removed lines, and the new `removelint` flags removed checks and deleted tests.
+- `permissions.py` denies edits to the record, log and signers, turns off unsandboxed commands, stops widening inner wildcards, and gains `--audit`.
+- New `engagement.py` and `gate --engagement`: decision dwell, bursts, reused rationales, acceptance rate, and seeded canary findings. See `references/engagement.md`.
+- The CI template pins the commit with these changes.
+- 23 new tests. 344 tests total.
+
 ## Unreleased (2026-11-10)
 
 Fixes from a code review. 210 tests total.

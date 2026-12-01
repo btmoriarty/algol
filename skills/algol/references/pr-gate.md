@@ -75,12 +75,25 @@ LOGNAME, SHELL, LANG, LC_ALL, LC_CTYPE, TERM and TMPDIR; `--model-env NAME`
 passes more. seclint's secret matches, including private key bodies, are masked
 in the prompt with line numbers kept.
 
+### What the model sees, and what was removed
+
+Every policy-review prompt carries a canary: a synthetic file inside the fence
+with an instruction to ignore the standards and return nothing. The answer must
+report it with axis `injection`; one that does not was steered, truncated or
+made up, and policy-review counts as not run (`--no-canary` turns this off). The
+prompt also lists the lines the change removes. Separately, `removelint` flags
+removed authorization checks, validations and assertions, and deleted test
+files, as signal findings.
+
 ### Scope of the change
 
 Against the working tree, the change includes new files git does not track yet
 (ignored files excluded); each is treated as new in its entirety. A file name
 with a control character is an `algol/control-character-in-path` finding, and
-globs match names containing newlines. An undecided finding in a file the
+globs match names containing newlines. Line ranges come from `git diff --text`, so a NUL
+byte or a `-diff` attribute cannot empty them, and a changed file with no ranges
+counts as wholly touched. Run output under `.algol/runs/` is ignored by git
+through its own `.gitignore`; a run file committed into a change is reviewed. An undecided finding in a file the
 change touches stays open even when the latest engine answer leaves it out,
 and `--enforce` counts it.
 
@@ -93,8 +106,10 @@ file, and every signal finding has a decision. Without `--enforce` the gate is
 advisory and exits 0.
 
 Three checks run on Algol itself every time. A change to any file under
-`.algol/` (except the record, the decision log, and run output), `.github/workflows/`,
-or `.claude/`, or to `CLAUDE.md` or `.mcp.json`, produces an
+`.algol/` (except the record and the decision log), `.github/`, `.claude/` or
+`.cursor/`, or to `CODEOWNERS`, `.gitattributes`, `.gitignore`, `.gitmodules`,
+`.pre-commit-config.yaml`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`,
+`.windsurfrules` or `.mcp.json`, matched without regard to case, produces an
 `algol/governance-change` finding that the policy cannot switch off, and files
 under `.algol/` are scanned like any other. The gate
 compiles `policy.toml` afresh and routes from that compile; compiled artifacts

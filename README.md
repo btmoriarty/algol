@@ -91,15 +91,20 @@ write to that repository, a check is only as strong as where it runs.
   `.github/workflows/`, `.claude/`, `CLAUDE.md` and `.mcp.json`, and decisions
   that skipped `decide.py`, but an agent that rewrites Algol itself defeats those
   local checks.
-- **A change cannot decide its own findings.** With `--policy-ref`, decisions
-  come from the record at the trusted ref. The change's own `record.json` and
-  `events.jsonl` are proposals: a proposed decision counts only with
+- **A change cannot decide its own findings, or the next change's.** With
+  `--policy-ref`, decisions come from the record at the trusted ref, and they
+  must match the trusted decision log. The change's edits to `record.json`, read
+  from its own commit, are proposals: one counts only with
   `--require-signed-decisions`, when the latest event for that file, line and
-  claim is in a commit signed by a key in `.algol/allowed_signers` and was made on
-  the evidence the finding carries now. `decide.py --by` records the name it is
+  claim is in a commit signed by a key in `.algol/allowed_signers` and carries the
+  evidence digest this run computes. A proposal that does not verify, and any
+  decision a change removes, is an `algol/record-change` finding. `decide.py --by` records the name it is
   given; the signature, not the name, is what counts.
 - **A decision covers the evidence it was made on.** Each decision stores a
-  digest of the finding's evidence. When the evidence changes, for example a
+  digest of the evidence the finding carried in the run it was decided on: a
+  model finding is fingerprinted by the text of the cited line, not the model's
+  wording, and a secret by a fingerprint of its value. A decision with no digest
+  is never current. When the evidence changes, for example a
   second edit to a governance file, the gate asks again, and `--enforce` treats
   the finding as undecided.
 - **Review binds to fixed objects, and merge has to be checked.** With `--head`
@@ -108,10 +113,12 @@ write to that repository, a check is only as strong as where it runs.
   bytes and file modes are the reviewed ones, and refuses a review that did not
   pass. A merge queue's `merge_group` run reviews the exact commit that merges.
   A working-tree run cannot be pinned.
-- **The model command sees the change, not your environment.** It runs with a
-  short environment allowlist, an empty working directory, and seclint's secret
-  matches masked in the prompt. It still receives the changed files, so choose
-  a command whose data handling you accept.
+- **The model command gets a reduced environment, not isolation.** It runs with
+  a short environment allowlist (which keeps `HOME`), an empty working directory,
+  and secrets masked in the prompt, as the same user. It receives the changed
+  files, so choose a command with no tools whose data handling you accept. Every
+  prompt carries a canary, a planted instruction to return nothing; an answer
+  that does not report it is not counted.
 - **Prompt injection is flagged, not prevented.** injectlint and the fenced
   prompt make it harder to miss; neither stops a model that follows injected
   text.

@@ -12,8 +12,10 @@ permission rules and its Bash sandbox are enforced by the harness itself, so
   Code applies Edit rules to every built-in file-editing tool, and to Bash
   commands it can parse, such as redirections, `sed` and `tee`. It does not apply
   them to a script that opens files itself.
-- `.algol/policy.toml` and `.algol/compiled/` are always `deny`. Claude Code
-  already protects its own settings, hooks, skills and agents.
+- `.algol/policy.toml`, `.algol/compiled/`, `.algol/record.json`,
+  `.algol/events.jsonl` and `.algol/allowed_signers` are always `deny` for the
+  agent's edit tools. Claude Code also protects its own settings, hooks, skills
+  and agents.
 - With `--sandbox`, the sandbox is enabled and `sandbox.filesystem.denyWrite`
   lists the paths, which the OS-level sandbox enforces for every Bash command and
   its subprocesses. A glob with a wildcard before its first directory, such as
@@ -27,6 +29,16 @@ Rules carry a leading `/`, which Claude Code reads as the project root in projec
 settings, so `db/**` matches only the top-level `db/` directory. A deny rule from
 any settings file wins over an allow from any other, so a project or local file
 cannot undo these rules.
+
+With `--sandbox`, `allowUnsandboxedCommands` is set to false, so a command
+cannot ask to run outside the sandbox, and the decision log and
+`allowed_signers` are sandbox `denyWrite` paths too. The record is not, because
+the gate writes it when it runs in the sandbox.
+
+`--audit` compares the effective project settings (and `--user-settings`) with
+what the policy needs: every expected deny or ask rule, the sandbox on,
+unsandboxed commands off, the default mode not `bypassPermissions`, and each
+enabled MCP server named for review. It exits 3 on any gap.
 
 ## Usage
 

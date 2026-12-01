@@ -43,7 +43,7 @@ permissions:
 env:
   ALGOL_REPO: https://github.com/btmoriarty/algol.git
   # A full commit id. Update it deliberately, after reading the changelog.
-  ALGOL_SHA: 1e498bb3e5806629274b06f090b3084ecbe266c8
+  ALGOL_SHA: 1f52417fce12fc47a59ddfbc862f23aab640b7b3
 
 jobs:
   gate:

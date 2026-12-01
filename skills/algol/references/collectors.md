@@ -105,6 +105,13 @@ collector scope, because injected text can sit in any file a model reads. It is
 not part of the floor: a prompt-injection attempt in a change under AI review is
 something a person should see.
 
+## removelint
+
+`tools/removelint.py` reads what a change removes, the old side of the diff and
+deleted files, and flags removed authorization checks, validations and error
+paths, assertions, and deleted test files. Reviewers look at what a change
+adds; an agent can weaken a system by deleting. It is not part of the floor.
+
 ## The floor
 
 seclint and brevlint are the review floor: cheap, deterministic, deliberately
