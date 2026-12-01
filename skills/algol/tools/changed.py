@@ -23,6 +23,7 @@ or to gate.py.
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -60,6 +61,52 @@ def changed_files(root: str | Path = ".", base: str | None = None,
         raise RuntimeError(f"git diff failed: {proc.stderr.strip() or proc.stdout.strip()}")
     names = _parse_names(proc.stdout)
     return [n for n in names if (root / n).is_file()]
+
+
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def parse_line_ranges(patch: str) -> dict[str, list[tuple[int, int]]]:
+    """Parse `git diff -U0 --no-prefix` output into the new-side line ranges each
+    file's hunks touched. A pure deletion is recorded as the one line it sits
+    next to, so a finding about the deletion can still anchor there."""
+    out: dict[str, list[tuple[int, int]]] = {}
+    current: str | None = None
+    for line in patch.splitlines():
+        if line.startswith("+++ "):
+            name = line[4:]
+            current = None if name == "/dev/null" else name
+            if current is not None:
+                out.setdefault(current, [])
+            continue
+        m = _HUNK.match(line)
+        if m and current is not None:
+            start = int(m.group(1))
+            count = 1 if m.group(2) is None else int(m.group(2))
+            end = start + count - 1 if count > 0 else start
+            out[current].append((max(start, 1), max(end, 1)))
+    return out
+
+
+def changed_lines(root: str | Path = ".", base: str | None = None, head: str | None = None,
+                  staged: bool = False, paths: list[str] | None = None) -> dict[str, list[tuple[int, int]]]:
+    """The new-side line ranges the change touched, per file relative to root.
+    Raises RuntimeError if git fails."""
+    root = Path(root)
+    args = ["diff", "-U0", "--no-prefix", "--no-color", "--relative", "--diff-filter=d"]
+    if staged:
+        args.append("--cached")
+    elif base and head:
+        args.append(f"{base}...{head}")
+    elif base:
+        args.append(base)
+    if paths:
+        args += ["--", *paths]
+    cmd = ["git", "-c", "core.quotePath=false", "-C", str(root), *args]
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
+    if proc.returncode != 0:
+        raise RuntimeError(f"git diff failed: {proc.stderr.strip() or proc.stdout.strip()}")
+    return parse_line_ranges(proc.stdout)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -36,6 +36,19 @@ deep tier reaches model_corroborated. policy-review never claims that.
    python skills/algol/tools/policy_review.py ingest model-output.json --out rows.json
    ```
 
+## Held to the change
+
+When the gate runs policy-review on a git change (`--base`, `--head`, or
+`--staged`), the prompt lists the line ranges the change touched and tells the
+model to report only on them; the rest of each file is context. Any finding the
+model still reports outside those lines is set aside with a count and stays in
+the raw answer under `.algol/runs/`. An explicit `--changed` list carries no line
+ranges, so every finding is kept.
+
+policy-review checks only against the notes on its standard in the policy. The
+starter ships five example standards to edit; with no notes, it has nothing to
+check against and returns no findings.
+
 ## Output schema (finding-set)
 
 A single JSON object with a `findings` list. Each finding: `file`, `line`,

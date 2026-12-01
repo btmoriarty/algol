@@ -65,10 +65,19 @@ axis = "brevity"
 engine = "brevlint"
 paths = ["**/*.md", "docs/**"]
 
+# policy-review checks a change only against the notes below. These starter
+# standards are examples to edit for your project; without notes it has
+# nothing to check against and returns no findings.
 [[standard]]
 axis = "policy"
 engine = "policy-review"
 paths = ["**"]
+notes = """Starter standards; edit these for your project.
+1. Input from users, files or the network is validated before it is used.
+2. Errors are handled or passed on, never silently swallowed.
+3. Credentials and secrets come from configuration or a secret store, never from source.
+4. Files, connections and locks are released on every path, including errors.
+5. A change in behavior comes with a test, or the change says why it has none."""
 
 [router]
 default = "skip"

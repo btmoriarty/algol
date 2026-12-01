@@ -68,18 +68,49 @@ class ReviewOutputError(Exception):
     """The model output did not match the finding-set schema."""
 
 
-def assemble_prompt(review_md: str, change_text: str) -> str:
+def _ranges_text(ranges: list[tuple[int, int]]) -> str:
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in ranges)
+
+
+def assemble_prompt(review_md: str, change_text: str,
+                    touched: dict[str, list[tuple[int, int]]] | None = None) -> str:
+    """Build the policy-review prompt. When `touched` gives the line ranges the
+    change added or edited, the model is told to report only on those lines and
+    to read the rest of each file as context."""
     schema = json.dumps(FINDING_SET_SCHEMA, indent=2)
+    focus = ""
+    if touched:
+        listed = "\n".join(f"- {path}: lines {_ranges_text(r)}" for path, r in sorted(touched.items()) if r)
+        focus = (
+            "\n\n## Lines this change touched\n\n"
+            "Report only findings on these lines. The rest of each file is context: "
+            "read it, but do not report on it.\n\n" + listed
+        )
     return (
         INSTRUCTION
         + "\n## Declared standards (compiled)\n\n"
         + review_md.strip()
         + "\n\n## The change\n\n"
         + change_text.strip()
+        + focus
         + "\n\n## Required output schema\n\n"
         + schema
         + "\n"
     )
+
+
+def within(findings: list[dict], touched: dict[str, list[tuple[int, int]]]) -> tuple[list[dict], list[dict]]:
+    """Split findings into those on a touched line and those outside the change.
+    A finding on a file the change did not touch is outside it; line 0
+    (file-level) is kept for a touched file."""
+    kept, dropped = [], []
+    for f in findings:
+        ranges = touched.get(f["file"])
+        if ranges is not None and (f["line"] == 0 or any(a <= f["line"] <= b for a, b in ranges)):
+            kept.append(f)
+        else:
+            dropped.append(f)
+    return kept, dropped
 
 
 def validate_finding_set(obj: object) -> list[dict]:

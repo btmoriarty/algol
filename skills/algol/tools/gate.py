@@ -214,7 +214,7 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
     print(f"gate: {summary['changed_files']} changed file(s); "
           f"collectors: {summary['collected']}", file=e)
     if summary["recommendations"]:
-        print("gate: recommended engines (run these yourself):", file=e)
+        print("gate: recommended engines:", file=e)
         for r in summary["recommendations"]:
             if r["engine"] == "skip":
                 continue
@@ -230,6 +230,7 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
                 continue
             cmd = router.command_for(r["engine"], r["paths"], ctx)
             if cmd:
+                print("      (not run; run it yourself:)", file=e)
                 for ln in cmd.splitlines():
                     print(f"      {ln}", file=e)
     # Signal first, prominently; the floor is a quiet count, never a peer.
@@ -306,16 +307,18 @@ def _save_run(root: Path, name: str, text: str) -> Path:
 
 
 def run_policy_review(root: Path, compiled: Path, paths: list[str], cmd: str,
-                      timeout: int, save: bool = True) -> list[dict]:
+                      timeout: int, save: bool = True,
+                      touched: dict[str, list[tuple[int, int]]] | None = None) -> list[dict]:
     """Pipe the policy-review prompt for paths to a model command and return the
-    validated evidence rows. Raises GateEngineError on any failure."""
+    validated findings. `touched` tells the model which lines the change edited.
+    Raises GateEngineError on any failure."""
     review = compiled / "REVIEW.md"
     if not review.is_file():
         raise GateEngineError(f"policy-review: compiled REVIEW.md not found: {review}")
     change_text = policy_review._read_change([root / p for p in paths], None)
     if not change_text.strip():
         raise GateEngineError("policy-review: none of the routed files could be read")
-    prompt = policy_review.assemble_prompt(review.read_text(encoding="utf-8"), change_text)
+    prompt = policy_review.assemble_prompt(review.read_text(encoding="utf-8"), change_text, touched)
     argv = shlex.split(cmd)
     if not argv:
         raise GateEngineError("policy-review: --run-policy-review needs a command")
@@ -335,6 +338,18 @@ def run_policy_review(root: Path, compiled: Path, paths: list[str], cmd: str,
     except (json.JSONDecodeError, policy_review.ReviewOutputError) as e:
         where = f" (raw answer saved to {saved})" if saved else ""
         raise GateEngineError(f"policy-review: model answer did not match the schema: {e}{where}")
+    return findings
+
+
+def _policy_rows(findings: list[dict], touched: dict | None) -> list[dict]:
+    """Keep the findings on lines the change touched, say how many fell outside
+    it, and normalize the rest to evidence rows. Without line information (an
+    explicit --changed list), every finding is kept."""
+    if touched is not None:
+        findings, dropped = policy_review.within(findings, touched)
+        if dropped:
+            print(f"gate: policy-review: set aside {len(dropped)} finding(s) on lines the change "
+                  "did not touch (still in the raw answer)", file=sys.stderr)
     return [r.to_dict() for r in policy_review.normalize(findings)]
 
 
@@ -418,6 +433,15 @@ def main(argv: list[str] | None = None) -> int:
     # Engines the gate was asked to fold in. Any failure stops before the write.
     engine_rows: dict[str, list[dict]] = {}
     try:
+        # With a git change, policy-review is told which lines changed and its
+        # findings are held to them; an explicit file list has no line ranges.
+        touched = None
+        if (args.run_policy_review is not None or args.policy_review_output is not None) \
+                and args.changed is None and args.changed_from is None:
+            try:
+                touched = changed_mod.changed_lines(root, args.base, args.head, args.staged)
+            except RuntimeError as exc:
+                raise GateEngineError(f"policy-review: could not read the changed lines: {exc}")
         if args.run_policy_review is not None:
             paths = _policy_review_paths(routing, _change_paths(changed, root))
             if not paths:
@@ -425,15 +449,17 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"gate: running policy-review on {len(paths)} file(s) via: {args.run_policy_review}",
                       file=sys.stderr)
-                engine_rows["policy-review"] = run_policy_review(
+                findings = run_policy_review(
                     root, args.compiled, paths, args.run_policy_review, args.model_timeout,
-                    save=not args.dry_run)
+                    save=not args.dry_run,
+                    touched={p: touched.get(p, []) for p in paths} if touched is not None else None)
+                engine_rows["policy-review"] = _policy_rows(findings, touched)
         elif args.policy_review_output is not None:
             if not args.policy_review_output.is_file():
                 raise GateEngineError(f"policy-review output not found: {args.policy_review_output}")
             obj = extract_json(args.policy_review_output.read_text(encoding="utf-8"))
             findings = policy_review.validate_finding_set(obj)
-            engine_rows["policy-review"] = [r.to_dict() for r in policy_review.normalize(findings)]
+            engine_rows["policy-review"] = _policy_rows(findings, touched)
         if args.code_review_output is not None:
             if not args.code_review_output.is_file():
                 raise GateEngineError(f"code-review output not found: {args.code_review_output}")

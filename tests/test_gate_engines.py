@@ -217,6 +217,86 @@ class TestGateReport(unittest.TestCase):
             self.assertIn("evidence: eval(user_input)", text)
 
 
+class TestChangedLines(unittest.TestCase):
+    PATCH = (
+        "diff --git a.py a.py\n--- a.py\n+++ a.py\n"
+        "@@ -3,0 +4,2 @@\n+x = 1\n+y = 2\n"
+        "@@ -10 +12 @@\n-old\n+new\n"
+        "@@ -20,2 +21,0 @@\n-gone\n-gone\n"
+        "diff --git b.py b.py\n--- /dev/null\n+++ b.py\n@@ -0,0 +1,3 @@\n+a\n+b\n+c\n"
+    )
+
+    def test_parse_line_ranges(self) -> None:
+        import changed
+        r = changed.parse_line_ranges(self.PATCH)
+        self.assertEqual(r["a.py"], [(4, 5), (12, 12), (21, 21)])  # a deletion anchors beside itself
+        self.assertEqual(r["b.py"], [(1, 3)])
+
+    def test_within_keeps_touched_lines_only(self) -> None:
+        import policy_review as pr
+        touched = {"a.py": [(4, 5)]}
+        fs = [{"file": "a.py", "line": 4}, {"file": "a.py", "line": 30},
+              {"file": "a.py", "line": 0}, {"file": "other.py", "line": 1}]
+        kept, dropped = pr.within(fs, touched)
+        self.assertEqual([(f["file"], f["line"]) for f in kept], [("a.py", 4), ("a.py", 0)])
+        self.assertEqual(len(dropped), 2)
+
+    def test_prompt_names_the_touched_lines(self) -> None:
+        import policy_review as pr
+        text = pr.assemble_prompt("standards", "change", {"a.py": [(4, 5), (12, 12)]})
+        self.assertIn("a.py: lines 4-5, 12", text)
+        self.assertIn("Report only findings on these lines", text)
+        self.assertNotIn("Lines this change touched", pr.assemble_prompt("standards", "change"))
+
+
+class TestGitScopedPolicyReview(unittest.TestCase):
+    def test_findings_outside_the_diff_are_set_aside(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root, comp = project(tmp)
+            (root / "a.py").write_text("def old():\n    return 1\n")
+            git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t"]
+            subprocess.run(git + ["init", "-q", "-b", "main"], check=True)
+            subprocess.run(git + ["add", "-A"], check=True)
+            subprocess.run(git + ["commit", "-qm", "base"], check=True)
+            with (root / "a.py").open("a") as fh:
+                fh.write("\ndef new():\n    f = open('x')\n")
+            answer = {"finding_set": 1, "findings": [
+                {"file": "a.py", "line": 5, "axis": "security", "evidence": "open('x')",
+                 "message": "bare open", "confidence": 0.8},
+                {"file": "a.py", "line": 1, "axis": "security", "evidence": "def old():",
+                 "message": "untouched code", "confidence": 0.8}]}
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                code = gate.main(["--compiled", str(comp), "--root", str(root), "--base", "main",
+                                  "--run-policy-review", fake_model(root, json.dumps(answer))])
+            self.assertEqual(code, 0)
+            obj = json.loads((root / ".algol" / "record.json").read_text())
+            lines = sorted(f["line"] for f in obj["findings"] if f["claim"].startswith("policy-review/"))
+            self.assertEqual(lines, [5])
+            self.assertIn("set aside 1 finding(s)", buf.getvalue())
+
+
+class TestStarterNotesAndHeader(unittest.TestCase):
+    def test_starter_gives_policy_review_standards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with contextlib.redirect_stdout(io.StringIO()):
+                init_mod.main(["--root", tmp, "--project", "demo", "--compile"])
+            review = (Path(tmp) / ".algol" / "compiled" / "REVIEW.md").read_text()
+            self.assertIn("never silently swallowed", review)
+
+    def test_header_does_not_claim_everything_is_manual(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, comp = project(tmp)
+            saved = root / "answer.json"
+            saved.write_text(json.dumps(GOOD_ANSWER))
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                gate.main(gate_args(root, comp, "--policy-review-output", str(saved)))
+            self.assertNotIn("run these yourself", buf.getvalue())
+            self.assertIn("folded in by the gate", buf.getvalue())
+
+
 class TestInitHint(unittest.TestCase):
     def test_next_step_names_an_absolute_gate_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

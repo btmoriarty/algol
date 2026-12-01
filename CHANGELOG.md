@@ -19,6 +19,13 @@ Fixes from the Codex operational review (docs/reviews/codex_operational_2026-12-
 - Docs corrected where they claimed what the code does not do: no decision command (there is one), gauntlet reaching verified (it stops at model_corroborated), a typo never drawing deep review (routing reads paths), an edit always asking for a new decision (a same-line edit keeps it), cross-tool SARIF merging (claims are namespaced by tool), secrets never entering the record (only seclint masks), walkthrough outputs presented as transcripts, and the cheat sheet's reconcile examples missing `--base`.
 - 14 more tests. 239 tests total.
 
+Follow-ups from a real `claude -p` run.
+
+- policy-review is held to the change. When the gate runs on a git change, the prompt lists the line ranges the change touched and tells the model to report only on them, and any finding outside them is set aside with a count (it stays in the raw answer). An explicit `--changed` list has no line ranges, so its findings are all kept.
+- The gate header no longer says "run these yourself" for engines it ran. Each engine line says whether the gate ran it, folded it in, or left it for you, with the command.
+- The starter policy gives policy-review five example standards to edit (input validation, error handling, secrets, resource release, tests with behavior changes). Before, it had none, so policy-review returned nothing until a project wrote its own.
+- 6 new tests. 245 tests total.
+
 ## Unreleased (2026-11-10)
 
 Fixes from a code review. 210 tests total.
