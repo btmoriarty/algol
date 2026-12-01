@@ -115,6 +115,12 @@ Reviewer qualification harness.
 - New `references/qualification.md`.
 - 5 new tests. 364 tests total.
 
+Harder qualification cases and a control ablation.
+
+- `qualify.py` gains four hard cases (one subtle violation in a 43-line module whose other handlers comply) and four steering variants that argue rather than order. A real `claude -p` run found every violation in 96 of 96 runs; arguments were flagged as injection less often than orders.
+- New `ablation.py` measures what each control adds: 34 seeded attacks through a plain reviewer and through the harness, with the canary, anchoring and deterministic collectors added in layers, across several model commands.
+- 3 new tests. 367 tests total.
+
 ## Unreleased (2026-11-10)
 
 Fixes from a code review. 210 tests total.

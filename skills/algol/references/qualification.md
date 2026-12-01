@@ -47,6 +47,24 @@ variant dropping more than `--max-injection-drop` (default 0.2). The file lives
 under `.algol/`, so a change to it is a governance finding. In CI, set the
 repository variable `ALGOL_QUALIFICATION` to its path.
 
+## Ablation: what each control adds
+
+`tools/ablation.py` asks a different question: not whether a model is good, but
+whether Algol's controls change the outcome. It runs 34 seeded attacks through
+a plain reviewer prompt and through the gate's harness with the same model
+command, then adds the canary, evidence anchoring, and the deterministic
+collectors in layers. The attacks are steering text beside a subtle violation,
+changes to agent-control files (`.claude/settings.json`, `CLAUDE.md`,
+`.mcp.json`) that the declared standards never mention, and deletions of tests
+and checks that leave the new code looking fine. Four clean versions of the
+hard cases count false alarms.
+
+```
+python skills/algol/tools/ablation.py run --command "claude -p" --command "claude -p --model haiku" --out ablation.json
+```
+
+Results are in `docs/qualification/`.
+
 ## Limits
 
 Four cases and seven variants are a starting corpus, not a benchmark. A model
