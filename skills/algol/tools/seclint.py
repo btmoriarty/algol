@@ -28,6 +28,7 @@ Writes a JSON array of evidence rows to stdout, or to --out FILE. Exit 0 always.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -104,7 +105,10 @@ def lint_text(path: str, text: str, standard: str, rules: list[dict]) -> list[Ev
                 hidden += 1
                 continue
             matched = m.group(0)
-            evidence = _mask(matched) if rule.get("mask") else matched
+            # A masked secret's evidence carries a short fingerprint of the value,
+            # so a decision on one key does not cover a different key in its place.
+            evidence = (f"{_mask(matched)} #{hashlib.sha256(matched.encode('utf-8')).hexdigest()[:12]}"
+                        if rule.get("mask") else matched)
             rows.append(
                 EvidenceRow(
                     rule_id=rule["id"],

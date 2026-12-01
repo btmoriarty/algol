@@ -129,7 +129,8 @@ class TestChangePaths(unittest.TestCase):
                 root, ROUTING, SCANNER,
                 [".algol/record.json", ".algol/events.jsonl", ".algol/runs/x.txt", ".algol/evil.py", "a.py"],
                 None)
-            self.assertEqual(summary["changed_files"], 2)
+            # A committed run file is reviewed: run output is ignored by git, so it was added on purpose.
+            self.assertEqual(summary["changed_files"], 3)
             self.assertIn("seclint/eval-exec", {f.claim for f in record.findings})
 
     def test_absolute_changed_path_is_made_relative(self) -> None:

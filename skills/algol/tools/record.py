@@ -96,6 +96,10 @@ class Finding:
     # to a new line (its code moved), the line changes and the id does not, so a
     # disposition attached by id stays attached.
     stable_id: str = ""
+    # The digest of the evidence this finding carried the last time it fired:
+    # the evidence of that run only, not everything it has ever carried, so a
+    # file restored to an earlier version does not match a later decision.
+    current_digest: str = ""
 
     @property
     def id(self) -> str:
@@ -108,11 +112,18 @@ class Finding:
         seen = sorted({o.evidence for o in self.observations})
         return hashlib.sha256("\n".join(seen).encode("utf-8")).hexdigest()
 
+    def decision_digest(self) -> str:
+        """The digest a decision made now would record: the last run's digest when
+        there is one, else a digest over every evidence string carried."""
+        return self.current_digest or self.evidence_digest()
+
     def decision_is_current(self) -> bool:
         """True when the disposition was made on the evidence the finding carries
-        now. A decision recorded before content binding existed counts as current."""
+        now. A disposition with no digest is never current: it was not made
+        through decide.py, or was made before decisions were bound to evidence,
+        so it is asked again."""
         d = self.disposition
-        return d is not None and (not d.evidence_sha256 or d.evidence_sha256 == self.evidence_digest())
+        return d is not None and bool(d.evidence_sha256) and d.evidence_sha256 == self.decision_digest()
 
     @property
     def status(self) -> str:
@@ -144,6 +155,7 @@ class Finding:
             "floor": self.is_floor,
             "observations": [asdict(o) for o in sorted(self.observations, key=_obs_key)],
             "disposition": asdict(self.disposition) if self.disposition else None,
+            "evidence_sha256": self.current_digest,
         }
 
 
@@ -201,7 +213,8 @@ class Record:
                 )
             findings.append(
                 Finding(file=f["file"], line=f["line"], claim=f["claim"], observations=obs,
-                        disposition=disp, stable_id=f.get("id", ""))
+                        disposition=disp, stable_id=f.get("id", ""),
+                        current_digest=f.get("evidence_sha256", ""))
             )
         return Record(findings=findings, deep_tier=obj.get("deep_tier"))
 
@@ -219,7 +232,7 @@ def set_disposition(
     if finding is None:
         raise KeyError(f"no finding with id {finding_id}")
     disp = Disposition(state=state, rationale=rationale, reopens_if=list(reopens_if or []), by=by,
-                       evidence_sha256=finding.evidence_digest())
+                       evidence_sha256=finding.decision_digest())
     finding.disposition = disp
     return disp
 

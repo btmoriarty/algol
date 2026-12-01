@@ -247,7 +247,10 @@ def changed_lines(root: str | Path = ".", base: str | None = None, head: str | N
     """The new-side line ranges the change touched, per file relative to root.
     Raises RuntimeError if git fails."""
     root = Path(root)
-    args = ["diff", "-U0", "--no-prefix", "--no-color", "--relative", "--no-renames", "--diff-filter=d"]
+    # --text: a NUL byte or a "-diff" attribute must not turn a file's changed
+    # lines into "Binary files differ", which would leave a model with no lines.
+    args = ["diff", "-U0", "--text", "--no-prefix", "--no-color", "--relative", "--no-renames",
+            "--diff-filter=d"]
     if staged:
         args.append("--cached")
     elif base and head:

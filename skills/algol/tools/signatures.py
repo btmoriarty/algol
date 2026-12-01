@@ -146,8 +146,24 @@ def decision_verified(finding, events: list[tuple[str, dict]], good: set[str]) -
     sha, ev = about[-1]  # only the latest decision about a location counts
     if sha not in good or str(ev.get("state", "")) != d.state:
         return False
-    digest = finding.evidence_digest()
-    return ev.get("evidence_sha256") == digest and d.evidence_sha256 in ("", digest)
+    digest = finding.decision_digest()
+    return bool(digest) and ev.get("evidence_sha256") == digest and d.evidence_sha256 == digest
+
+
+def proposal_verified(file: str, line: int, claim: str, state: str, digest: str,
+                      events: list[tuple[str, dict]], good: set[str]) -> bool:
+    """True when the latest event for this location is in a signed commit,
+    records this state, and carries this digest, the one the current run
+    computed for the finding. An empty digest never verifies."""
+    class _Loc:  # the fields event_matches reads
+        pass
+    loc = _Loc()
+    loc.file, loc.line, loc.claim = file, line, claim
+    about = [(sha, ev) for sha, ev in events if event_matches(ev, loc)]
+    if not digest or not about:
+        return False
+    sha, ev = about[-1]
+    return sha in good and str(ev.get("state", "")) == state and ev.get("evidence_sha256") == digest
 
 
 def unsigned_decisions(record, root: Path, signers: str, rev: str | None) -> list[str]:

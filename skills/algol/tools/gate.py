@@ -47,6 +47,7 @@ record back unless --dry-run.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import atexit
@@ -95,11 +96,13 @@ _DEFAULT_MAX_LINE = 100
 # from the trusted ref, and the change's copies are only proposals.
 _ALGOL_DIR = ".algol/"
 _ALGOL_SIDE_EFFECTS = (".algol/record.json", ".algol/events.jsonl")
-_ALGOL_RUNS = ".algol/runs/"
 
 
 def _is_side_effect(rel: str) -> bool:
-    return rel in _ALGOL_SIDE_EFFECTS or rel.startswith(_ALGOL_RUNS)
+    """The record and the decision log. Run output under .algol/runs/ is ignored
+    by git through its own .gitignore, so a run file that shows up in a change was
+    committed on purpose and is reviewed like any other file."""
+    return rel in _ALGOL_SIDE_EFFECTS
 
 # Files that govern review itself. A change to any of them produces a finding a
 # person must decide, whatever the project's policy says, because an agent that
@@ -107,12 +110,26 @@ def _is_side_effect(rel: str) -> bool:
 # are built in; the policy cannot switch them off.
 GOVERNANCE_GLOBS = (
     ".algol/**",                # the policy, compiled rules, allowed signers, anything else
-    ".github/workflows/**",     # the CI that runs the gate
+    ".github/**",               # workflows, actions, CODEOWNERS, dependabot
+    "codeowners",
+    "docs/codeowners",
+    "**/.gitattributes",        # can turn off diffs and hide changed lines
+    "**/.gitignore",            # can hide new files from a working-tree review
+    ".gitmodules",
+    ".pre-commit-config.yaml",
     ".claude/**",               # Claude Code settings, hooks, commands, agents, skills
-    "CLAUDE.md",
-    "**/CLAUDE.md",
+    "**/claude.md",
+    "**/agents.md",             # instructions other coding agents read
+    "**/gemini.md",
+    ".cursor/**",
+    ".cursorrules",
+    ".windsurfrules",
     ".mcp.json",
 )
+
+# Sources whose findings are a model's words. Their decisions bind to the cited
+# line's text rather than to the wording.
+_MODEL_SOURCES = ("policy-review", "code-review", "ultra")
 
 # Exit code when --enforce finds work left undone (1 is an engine error, 2 a
 # usage or setup error).
@@ -176,12 +193,32 @@ def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
     run_keys: set[tuple] = set()          # (file, line, rule_id) seen this run
     collected: dict[str, int] = {}
 
+    run_prints: dict[tuple, set[str]] = {}
+
+    def _print_of(d: dict) -> str:
+        """What a decision on this observation is about. For a model's finding it
+        is the text of the cited line, so rewording by the model does not reopen a
+        decision and a change to the line does. For anything else it is the
+        evidence the source recorded."""
+        if d["rule_id"].split("/", 1)[0] in _MODEL_SOURCES:
+            body = texts.get(d["file"])
+            if body is not None:
+                lines = body.split("\n")
+                if 1 <= int(d["line"]) <= len(lines):
+                    return "line:" + lines[int(d["line"]) - 1].strip()
+        return str(d.get("evidence", ""))
+
+    def _note(dicts) -> None:
+        for d in dicts:
+            key = (d["file"], int(d["line"]), d["rule_id"])
+            run_keys.add(key)
+            run_prints.setdefault(key, set()).add(_print_of(d))
+
     def _fold(name: str, rows) -> None:
         collected[name] = len(rows)
         if rows:
             dicts = [r.to_dict() for r in rows]
-            for d in dicts:
-                run_keys.add((d["file"], int(d["line"]), d["rule_id"]))
+            _note(dicts)
             obs_sets.append(rc._collector_observations(dicts))
 
     for name, globs in collectors.items():
@@ -201,12 +238,16 @@ def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
     for name, dicts in (engine_rows or {}).items():
         engines_run[name] = len(dicts)
         if dicts:
-            for d in dicts:
-                run_keys.add((d["file"], int(d["line"]), d["rule_id"]))
+            _note(dicts)
             obs_sets.append(rc._collector_observations(dicts))
 
     base_ids = set(base.by_id()) if base else set()
     record = rc.reconcile(obs_sets, base=base)
+    # Each finding that fired records the digest of this run's evidence.
+    for f in record.findings:
+        prints = run_prints.get((f.file, f.line, f.claim))
+        if prints is not None:
+            f.current_digest = hashlib.sha256("\n".join(sorted(prints)).encode("utf-8")).hexdigest()
 
     after = record.by_id()
     new_ids = [fid for fid in after if fid not in base_ids]
@@ -417,6 +458,11 @@ def _run_path(root: Path, name: str) -> Path:
     suffix, so two runs never share a file."""
     runs = root / ".algol" / "runs"
     runs.mkdir(parents=True, exist_ok=True)
+    ignore = runs / ".gitignore"
+    if not ignore.exists():
+        # The directory ignores itself, so run output never enters a change by
+        # accident, and a run file that does appear in one was committed on purpose.
+        ignore.write_text("*\n", encoding="utf-8")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     return runs / f"{name}-{stamp}-{secrets.token_hex(3)}.txt"
 
@@ -530,7 +576,8 @@ def governance_rows(paths, deleted, root: Path, read=None) -> list[dict]:
     rows = []
     for p, how in [(p, "changed") for p in paths] + [(p, "deleted") for p in deleted]:
         rel = repo_relative(p, root)
-        if rel is None or _is_side_effect(rel) or not any(matches(g, rel) for g in GOVERNANCE_GLOBS):
+        # Case-insensitive: on a case-insensitive file system .Claude/ is .claude/.
+        if rel is None or _is_side_effect(rel) or not any(matches(g, rel.lower()) for g in GOVERNANCE_GLOBS):
             continue
         content = "deleted"
         if how == "changed":
@@ -543,21 +590,29 @@ def governance_rows(paths, deleted, root: Path, read=None) -> list[dict]:
     return rows
 
 
-def decision_log_rows(base: Record | None, events_path: Path) -> list[dict]:
+def _parse_events(text: str | None) -> list[dict]:
+    events: list[dict] = []
+    for line in (text or "").splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(ev, dict):
+            events.append(ev)
+    return events
+
+
+def decision_log_rows(base: Record | None, events_path: Path | None = None,
+                      events_text: str | None = None) -> list[dict]:
     """A finding for each decision in the record that has no matching entry in
     the decision log. decide.py writes both; a decision with no log entry was
-    written some other way, by hand or by an agent editing the record."""
+    written some other way, by hand or by an agent editing the record. The log
+    comes from a file, or as text read from a trusted ref."""
     if base is None:
         return []
-    events: list[dict] = []
-    if events_path.is_file():
-        for line in events_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            try:
-                ev = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(ev, dict):
-                events.append(ev)
+    if events_text is None and events_path is not None and events_path.is_file():
+        events_text = events_path.read_text(encoding="utf-8", errors="replace")
+    events = _parse_events(events_text)
     rows = []
     for f in base.findings:
         if f.disposition is None:
@@ -565,9 +620,9 @@ def decision_log_rows(base: Record | None, events_path: Path) -> list[dict]:
         state = f.disposition.state
         # The latest event about this location must record this state, and, when
         # it carries one, the evidence digest the record's decision was made on.
-        about = [ev for ev in events if signatures.event_matches(ev, f)]
-        if about and str(about[-1].get("state", "")) == state and \
-                about[-1].get("evidence_sha256", f.disposition.evidence_sha256) == f.disposition.evidence_sha256:
+        about = [ev for ev in events if signatures.event_matches(ev, f) and ev.get("event", "disposition") == "disposition"]
+        if about and str(about[-1].get("state", "")) == state and f.disposition.evidence_sha256 and \
+                about[-1].get("evidence_sha256") == f.disposition.evidence_sha256:
             continue
         rows.append({"rule_id": "algol/unlogged-decision", "file": f.file, "line": f.line, "col": 1,
                      "standard": "governance", "confidence": 1.0, "evidence": f"{f.id} {state}",
@@ -597,6 +652,44 @@ def trusted_record(root: Path, ref: str, rel: str) -> Record | None:
     if proc.returncode != 0:
         return None
     return Record.from_json(proc.stdout.decode("utf-8", "replace"))
+
+
+def _git_show(root: Path, rev: str, rel: str) -> str | None:
+    proc = subprocess.run(["git", "-C", str(root), "show", f"{rev}:./{rel}"], capture_output=True)
+    return proc.stdout.decode("utf-8", "replace") if proc.returncode == 0 else None
+
+
+def record_changes(before: Record | None, after: Record | None) -> tuple[list, list]:
+    """What a change did to the record, by location: (proposals, removals).
+    A proposal is a finding in `after` whose disposition is new or different;
+    a removal is a decided finding in `before` whose decision is gone."""
+    prior = {(f.file, f.line, f.claim): f for f in (before.findings if before else [])}
+    now = {(f.file, f.line, f.claim): f for f in (after.findings if after else [])}
+    proposals = [f for key, f in now.items() if f.disposition is not None
+                 and (key not in prior or prior[key].disposition != f.disposition)]
+    removals = [f for key, f in prior.items() if f.disposition is not None
+                and (key not in now or now[key].disposition is None)]
+    return proposals, removals
+
+
+def record_change_rows(refused: list, removals: list) -> list[dict]:
+    """Findings for record edits that did not verify: a decision proposed in the
+    change without a valid signature, and a decision the change removed. Each
+    asks a person to look at a security decision made by editing a JSON file."""
+    rows = []
+    for f, how in [(f, f"proposed {f.disposition.state}") for f in refused] + [(f, "removed") for f in removals]:
+        payload = json.dumps(asdict_disposition(f.disposition), sort_keys=True) if f.disposition else ""
+        rows.append({"rule_id": "algol/record-change", "file": f.file, "line": f.line, "col": 1,
+                     "standard": "governance", "confidence": 1.0,
+                     "evidence": f"{f.claim} {how} #{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:12]}",
+                     "message": (f"this change edits the record: a decision on {f.claim} was {how} without a "
+                                 "verified signature; a person must confirm it")})
+    return rows
+
+
+def asdict_disposition(d) -> dict:
+    return {"state": d.state, "rationale": d.rationale, "reopens_if": list(d.reopens_if), "by": d.by,
+            "evidence_sha256": d.evidence_sha256}
 
 
 def proposed_decisions(trusted: Record | None, local: Record | None, root: Path, ref: str,
@@ -915,7 +1008,7 @@ def main(argv: list[str] | None = None) -> int:
     # so a model cannot point the gate at a path outside the repository.
     in_change = set(_change_paths(changed, root))
 
-    masked_lines: dict[str, list[int]] = {}
+    masked_lines: dict[str, list[tuple[int, str]]] = {}
 
     def read_in_change(rel: str):
         """The text a model sees for a file in this change, with secrets masked.
@@ -928,7 +1021,9 @@ def main(argv: list[str] | None = None) -> int:
             return None
         masked_text, lines = policy_review.mask_secrets_report(text)
         if lines:
-            masked_lines[rel] = lines
+            original = text.split("\n")
+            masked_lines[rel] = [(n, hashlib.sha256(original[n - 1].encode("utf-8")).hexdigest()[:12])
+                                 for n in lines]
         return masked_text
 
     # Engines the gate was asked to fold in. Any failure stops before the write.
@@ -944,6 +1039,13 @@ def main(argv: list[str] | None = None) -> int:
                 touched = changed_mod.changed_lines(root, args.base, args.head, args.staged)
             except RuntimeError as exc:
                 raise GateEngineError(f"policy-review: could not read the changed lines: {exc}")
+            # A changed file git gave no line ranges for is treated as wholly
+            # touched, so no file can reach the model with an empty line list.
+            for rel in in_change:
+                if not touched.get(rel):
+                    text = read(rel)
+                    if text is not None:
+                        touched[rel] = [(1, max(text.count("\n") + 1, 1))]
         if args.run_policy_review is not None:
             paths = _policy_review_paths(routing, _change_paths(changed, root))
             if not paths:
@@ -984,38 +1086,38 @@ def main(argv: list[str] | None = None) -> int:
     # becomes a finding, whatever marker the line carries, unless seclint already
     # reports a secret there.
     masked_rows = [{"rule_id": "algol/masked-from-review", "file": rel, "line": n, "col": 1,
-                    "standard": "ai-security", "confidence": 1.0, "evidence": f"{rel}:{n}",
+                    "standard": "ai-security", "confidence": 1.0, "evidence": f"{rel}:{n} #{h}",
                     "message": "this line was masked as a secret before the model saw it, so the model did "
                                "not review it; check that it is a secret and not code"}
-                   for rel, lines in sorted(masked_lines.items()) for n in lines]
-    local = Record.from_json(record_path.read_text(encoding="utf-8")) if record_path.is_file() else None
+                   for rel, lines in sorted(masked_lines.items()) for n, h in lines]
+    local_text = record_path.read_text(encoding="utf-8") if record_path.is_file() else None
     algol_rows: list[dict] = []
+    trusted_text: str | None = None
+    proposals: list = []
+    removals: list = []
     if args.policy_ref is None:
-        base = local
-        algol_rows += decision_log_rows(base, record_path.parent / "events.jsonl")
+        algol_rows += decision_log_rows(Record.from_json(local_text) if local_text else None,
+                                        record_path.parent / "events.jsonl")
     else:
-        # With a trusted ref, decisions come from the record at that ref. The
-        # change's own record is a set of proposals: a proposed decision counts
-        # only when a signed commit in the change recorded it, for this location
-        # and this evidence. Otherwise the author of a change could decide its
-        # own findings.
-        try:
-            base = trusted_record(root, args.policy_ref, repo_relative(record_path, root) or ".algol/record.json")
-            accepted, refused = proposed_decisions(base, local, root, args.policy_ref, args.head,
-                                                   args.require_signed_decisions)
-        except signatures.SignatureError as exc:
-            print(f"gate: {exc}", file=sys.stderr)
-            return 2
-        if accepted:
-            base = base or Record(findings=[])
-            base.findings.extend(accepted)
-            print(f"gate: counted {len(accepted)} decision(s) proposed in this change, each signed for "
-                  "its location and evidence", file=sys.stderr)
-        if refused:
-            reason = ("not signed for their location and evidence" if args.require_signed_decisions
-                      else "decisions made in the change itself count only with --require-signed-decisions")
-            print(f"gate: did not count {len(refused)} decision(s) proposed in this change ({reason}): "
-                  + _safe(", ".join(refused[:10])) + (" ..." if len(refused) > 10 else ""), file=sys.stderr)
+        # With a trusted ref, decisions come from the record at that ref, and the
+        # trusted record's own decisions must match the trusted decision log. The
+        # change's edits to the record, read from the change's own commit and
+        # compared with the record where it branched, are proposals: one counts
+        # only when signed for its location and the evidence this run computes.
+        rel_record = repo_relative(record_path, root) or ".algol/record.json"
+        rel_events = str(Path(rel_record).parent / "events.jsonl")
+        trusted_text = _git_show(root, args.policy_ref, rel_record)
+        trusted_events = _git_show(root, args.policy_ref, rel_events)
+        algol_rows += decision_log_rows(Record.from_json(trusted_text) if trusted_text else None,
+                                        events_text=trusted_events or "")
+        head_rev = args.head or "HEAD"
+        mb = subprocess.run(["git", "-C", str(root), "merge-base", args.policy_ref, head_rev],
+                            capture_output=True, text=True)
+        fork = mb.stdout.strip() if mb.returncode == 0 else args.policy_ref
+        fork_text = _git_show(root, fork, rel_record)
+        head_text = _git_show(root, args.head, rel_record) if args.head else local_text
+        proposals, removals = record_changes(Record.from_json(fork_text) if fork_text else None,
+                                             Record.from_json(head_text) if head_text else None)
     # Algol's own checks on itself: changes to review governance, decisions that
     # bypassed the decision log, and compiled artifacts that drifted from policy.
     algol_rows += governance_rows(changed, deleted, root, read)
@@ -1025,10 +1127,65 @@ def main(argv: list[str] | None = None) -> int:
                     "col": 1, "standard": "governance", "confidence": 1.0, "evidence": name,
                     "message": "this compiled artifact does not match a fresh compile of policy.toml"}
                    for name in drift]
-    if algol_rows:
-        engine_rows["algol"] = algol_rows
-    record, summary = run_gate(root, routing, scanner, changed, base, engine_rows,
-                               read=read, deleted=deleted)
+    if args.policy_ref is None:
+        if algol_rows:
+            engine_rows["algol"] = algol_rows
+        base = Record.from_json(local_text) if local_text else None
+        record, summary = run_gate(root, routing, scanner, changed, base, engine_rows, read=read, deleted=deleted)
+    else:
+        # First pass: compute this run's evidence digest for every finding, from
+        # the trusted record alone. Proposals are verified against those digests.
+        if algol_rows:
+            engine_rows["algol"] = list(algol_rows)
+        first, _ = run_gate(root, routing, scanner, changed,
+                            Record.from_json(trusted_text) if trusted_text else None,
+                            engine_rows, read=read, deleted=deleted)
+        digests = {(f.file, f.line, f.claim): f.current_digest for f in first.findings}
+        accepted, refused = [], []
+        if proposals and args.require_signed_decisions:
+            try:
+                signers = signatures.allowed_signers(root, args.policy_ref)
+            except signatures.SignatureError as exc:
+                print(f"gate: {exc}", file=sys.stderr)
+                return 2
+            events = signatures.event_commits(root, args.head)
+            good = signatures.verified_commits(root, {sha for sha, _ in events}, signers)
+            for p in proposals:
+                digest = digests.get((p.file, p.line, p.claim), "")
+                ok = signatures.proposal_verified(p.file, p.line, p.claim, p.disposition.state, digest,
+                                                  events, good)
+                (accepted if ok else refused).append((p, digest))
+        else:
+            refused = [(p, "") for p in proposals]
+        if accepted:
+            print(f"gate: counted {len(accepted)} decision(s) proposed in this change, each signed for "
+                  "its location and the evidence this run computed", file=sys.stderr)
+        if refused:
+            reason = ("not signed for their location and current evidence" if args.require_signed_decisions
+                      else "decisions made in the change itself count only with --require-signed-decisions")
+            print(f"gate: did not count {len(refused)} decision(s) proposed in this change ({reason}): "
+                  + _safe(", ".join(p.id for p, _ in refused[:10])) + (" ..." if len(refused) > 10 else ""),
+                  file=sys.stderr)
+        if removals:
+            print(f"gate: this change removes {len(removals)} decision(s) from the record", file=sys.stderr)
+        algol_rows += record_change_rows([p for p, _ in refused], removals)
+        if algol_rows:
+            engine_rows["algol"] = algol_rows
+        # Second pass: the trusted record plus the verified proposals. A proposal
+        # brings its disposition only, never its own observations or tiers.
+        base = Record.from_json(trusted_text) if trusted_text else Record(findings=[])
+        at = {(f.file, f.line, f.claim): f for f in base.findings}
+        for p, digest in accepted:
+            d = p.disposition
+            disp = type(d)(state=d.state, rationale=d.rationale, reopens_if=list(d.reopens_if), by=d.by,
+                           evidence_sha256=digest)
+            key = (p.file, p.line, p.claim)
+            if key in at:
+                at[key].disposition = disp
+            else:
+                base.findings.append(Finding(file=p.file, line=p.line, claim=p.claim, observations=[],
+                                             disposition=disp, current_digest=digest))
+        record, summary = run_gate(root, routing, scanner, changed, base, engine_rows, read=read, deleted=deleted)
 
     out = args.out if args.out is not None else record_path
     if not args.dry_run:

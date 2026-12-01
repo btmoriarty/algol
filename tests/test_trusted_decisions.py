@@ -133,7 +133,7 @@ class TestGovernanceScope(unittest.TestCase):
                  ".claude/hooks/guard.sh", ".claude/commands/x.md", "CLAUDE.md", "sub/CLAUDE.md", ".mcp.json",
                  ".algol/record.json", ".algol/events.jsonl", ".algol/runs/a.txt", "src/a.py"]
         rows = gate.governance_rows(paths, [], Path("/r"))
-        self.assertEqual(sorted(r["file"] for r in rows), sorted(paths[:8]))
+        self.assertEqual(sorted(r["file"] for r in rows), sorted(paths[:8] + [".algol/runs/a.txt"]))
 
     def test_payload_under_algol_is_scanned_and_flagged(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
