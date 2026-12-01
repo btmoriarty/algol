@@ -10,6 +10,8 @@ Read this before doing anything in this repo. Every path is absolute, and every 
 - Nobody outside Brian uses it yet. The repository had 0 stars and 0 forks when checked on 2026-12-01.
 - /Users/moriarty/code/algol/docs/explainer/ is untracked and has not been reviewed.
 - On 2026-12-01 Brian decided to keep Algol off the M3 Fellowship CV until it has a real-use write-up. He started this round of work to improve its operational utility.
+- The 2026-12-01 Codex operational review is at /Users/moriarty/code/algol/docs/reviews/codex_operational_2026-12-01.md (af83eb5). Its verdict: a team should not adopt Algol for daily review yet.
+- Fixed on 2026-12-01, 239 tests passing: the gate folds in policy-review and /code-review output (026534f); UAT verified needs reproduction evidence (1ebec79); hooks follow the current Claude Code contract (f45fe1d); the gate report shows evidence, open items, and secrets as signal (7d81ce5); docs corrected (b460d40).
 
 ## References
 
@@ -28,10 +30,11 @@ Read this before doing anything in this repo. Every path is absolute, and every 
 
 ## Open, to pick up here
 
-1. Codex review for operational utility. The report is saved at /Users/moriarty/code/algol/docs/reviews/codex_operational_2026-12-01.md (af83eb5). Its verdict is that a team should not adopt Algol for daily review yet. Three first-run barriers were fixed before it finished (026534f). Done means Brian has picked which of its ten ranked improvements to fix.
-2. Make the fixes Brian picks, with tests. Done means the suite passes and the changelog records them.
+1. Check `--run-policy-review "claude -p"` against a real model by hand (2026-12-01). The tests use a stand-in model, and Brian's hooks also run inside a headless `claude -p`, which may alter its output. Done means one real run folds a policy-review answer into a record.
+2. Held until Brian decides on a real-repo trial (2026-12-01): bind each gate run to the selected git snapshot and review deletions (Codex rank 3), and give findings a lifecycle, with resolution, rename identity, and a new decision when a same-line edit changes the evidence (Codex rank 2). Codex ranks 4, 7, 8 and 10 are also open; see the report.
 3. Run Algol on a real repository for several weeks and write it up. Done means the write-up shows a decision the record kept, or a finding held at the right strength.
-4. Decide whether /Users/moriarty/code/algol/docs/explainer/ is kept, committed or deleted.
+4. Decide whether /Users/moriarty/code/algol/docs/explainer/ is kept, committed or deleted. Codex says it should be labelled a simulation before publication.
+5. At the next release, bump the version in all four places (RELEASING.md) and re-render CHEATSHEET.html and CHEATSHEET.pdf from the updated CHEATSHEET.md.
 
 ## Working mirror
 
