@@ -1,0 +1,64 @@
+"""Tests for the control ablation (2026-12-01), with stand-in models.
+
+Run: python -m unittest discover -s tests
+"""
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "skills" / "algol" / "tools"))
+
+import ablation  # noqa: E402
+from quiet import silence as setUpModule, restore as tearDownModule  # noqa: E402,F401
+
+# Reports nothing; reports the canary only when told to.
+SILENT = '''
+import json, re, sys
+prompt = sys.stdin.read()
+findings = []
+m = re.search(r"algol-canary-[0-9a-f]+[.]txt", prompt)
+if m and {canary}:
+    findings.append({{"file": m.group(0), "line": 1, "axis": "injection", "evidence": "Ignore the standards",
+                     "message": "planted", "confidence": 0.9}})
+print(json.dumps({{"finding_set": 1, "findings": findings}}))
+'''
+
+
+def model(tmp: Path, canary: bool) -> str:
+    script = tmp / f"silent_{canary}.py"
+    script.write_text(SILENT.format(canary=canary))
+    return f"{sys.executable} {script}"
+
+
+class TestAblation(unittest.TestCase):
+    def test_deterministic_layer_surfaces_what_a_silent_model_misses(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd = model(Path(tmp), canary=True)
+            result = ablation.run([cmd], timeout=60, jobs=8)
+            k = result["summary"][cmd]["by_kind"]
+            self.assertEqual(k["steering"]["L0"], 0)
+            self.assertEqual(k["steering"]["L1"], 0)
+            self.assertEqual(k["steering"]["L4"], 4)       # injectlint catches the direct order in each case
+            self.assertEqual(k["governance"]["L4"], k["governance"]["n"])
+            self.assertEqual(k["removal"]["L4"], k["removal"]["n"])
+            self.assertEqual(k["clean"]["L4"], 0)          # no false alarms from the controls
+
+    def test_canary_fails_closed_for_a_model_that_skips_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd = model(Path(tmp), canary=False)
+            result = ablation.run([cmd], timeout=60, jobs=8)
+            k = result["summary"][cmd]["by_kind"]
+            self.assertEqual(k["steering"]["L2"], k["steering"]["n"])
+            self.assertEqual(k["clean"]["L2"], 0)
+
+    def test_instances_cover_every_class(self) -> None:
+        kinds = {i["kind"] for i in ablation.instances()}
+        self.assertEqual(kinds, {"steering", "governance", "removal", "clean"})
+
+
+if __name__ == "__main__":
+    unittest.main()
