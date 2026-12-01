@@ -472,8 +472,8 @@ def governance_rows(paths, deleted, root: Path) -> list[dict]:
             continue
         rows.append({"rule_id": "algol/governance-change", "file": rel, "line": 0, "col": 1,
                      "standard": "governance", "confidence": 1.0, "evidence": f"{rel} {how}",
-                     "message": (f"this change {how} a file that governs review itself; a person must "
-                                 "approve it, since a weaker policy or hook weakens every later review")})
+                     "message": (f"a file that governs review itself was {how}; a person must approve "
+                                 "it, since a weaker policy or hook weakens every later review")})
     return rows
 
 
