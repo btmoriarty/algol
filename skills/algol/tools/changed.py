@@ -277,6 +277,58 @@ def changed_lines(root: str | Path = ".", base: str | None = None, head: str | N
     return ranges
 
 
+_OLD_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+MAX_REMOVED_PER_FILE = 400
+
+
+def removed_lines(root: str | Path = ".", base: str | None = None, head: str | None = None,
+                  staged: bool = False) -> dict[str, list[tuple[int, str]]]:
+    """The lines the change removes, per file: (the new-side line the removal
+    sits at, the removed text). Deleted files are included, anchored at line 0.
+    Raises RuntimeError if git fails."""
+    root = Path(root)
+    args = ["diff", "-U0", "--text", "--no-prefix", "--no-color", "--relative", "--no-renames"]
+    if staged:
+        args.append("--cached")
+    elif base and head:
+        args.append(f"{base}...{head}")
+    elif base:
+        args.append(base)
+    proc = subprocess.run(["git", "-c", "core.quotePath=false", "-C", str(root), *args],
+                          capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
+    if proc.returncode != 0:
+        raise RuntimeError(f"git diff failed: {proc.stderr.strip() or proc.stdout.strip()}")
+    out: dict[str, list[tuple[int, str]]] = {}
+    old_name = new_name = None
+    in_header = False
+    anchor = 0
+    for line in proc.stdout.splitlines():
+        if line.startswith("diff --git "):
+            in_header, old_name, new_name = True, None, None
+            continue
+        if in_header and line.startswith("--- "):
+            n = unquote_path(line[4:].removesuffix("\t"))
+            old_name = None if n == "/dev/null" else n
+            continue
+        if in_header and line.startswith("+++ "):
+            n = unquote_path(line[4:].removesuffix("\t"))
+            new_name = None if n == "/dev/null" else n
+            continue
+        m = _OLD_HUNK.match(line)
+        if m:
+            in_header = False
+            anchor = int(m.group(1)) if new_name else 0
+            continue
+        if not in_header and line.startswith("-"):
+            name = new_name or old_name
+            if name is None:
+                continue
+            bucket = out.setdefault(name, [])
+            if len(bucket) < MAX_REMOVED_PER_FILE:
+                bucket.append((anchor, line[1:]))
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="list a change's files for Algol.")
     parser.add_argument("--root", type=Path, default=Path("."), help="dir the paths are relative to (where .algol/ lives)")

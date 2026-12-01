@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -42,6 +43,12 @@ import compile_policy  # noqa: E402
 from pathmatch import matches  # noqa: E402
 
 GOVERNANCE = (".algol/policy.toml", ".algol/compiled/**")
+# Files an agent must not edit with its tools: the record and decision log hold
+# decisions, and allowed_signers says whose decisions count.
+DECISION_FILES = (".algol/record.json", ".algol/events.jsonl", ".algol/allowed_signers")
+# Of those, the files the Bash sandbox also denies. The record is left out there
+# because the gate itself writes it when it runs inside the sandbox.
+SANDBOX_DECISION_FILES = (".algol/events.jsonl", ".algol/allowed_signers")
 _WILD = set("*?[")
 
 
@@ -51,8 +58,11 @@ def edit_rule(glob: str) -> str:
 
 
 def sandbox_prefix(glob: str) -> str | None:
-    """The literal directory a glob covers, for sandbox.filesystem.denyWrite, or
-    None when a wildcard comes before the first directory separator."""
+    """The literal path a glob covers exactly, for sandbox.filesystem.denyWrite:
+    a plain file path, or a directory followed only by `/**`. Anything else (a
+    wildcard before the first separator, or one inside a later part such as
+    `src/auth*/**`) returns None, because its literal prefix would deny far more
+    than the glob means."""
     parts = glob.strip("/").split("/")
     literal = []
     for part in parts:
@@ -61,34 +71,43 @@ def sandbox_prefix(glob: str) -> str | None:
         literal.append(part)
     if not literal:
         return None
-    if len(literal) == len(parts):
-        return "/".join(literal)  # a plain file path
-    return "/".join(literal)
+    rest = parts[len(literal):]
+    if rest in ([], ["**"]):
+        return "/".join(literal)
+    return None
 
 
 _SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__"}
 _MAX_WALK = 50_000
 
 
+class WalkCapped(Exception):
+    """The repository has more entries than the walk will read."""
+
+
 def existing_matches(glob: str, root: Path) -> list[str]:
     """Existing paths under root that a wildcard glob covers: directories for a
     glob ending in /** and files otherwise. Used to write sandbox paths for globs
-    that have no literal prefix; paths created later are not covered."""
+    that have no literal prefix; paths created later are not covered. Skipped
+    directories are pruned before counting; raises WalkCapped past the cap so a
+    large tree never yields a silently empty answer."""
     out, seen = [], 0
     want_dir = glob.endswith("/**")
-    for path in sorted(root.rglob("*")):
-        seen += 1
-        if seen > _MAX_WALK:
-            break
-        rel = path.relative_to(root).as_posix()
-        if any(part in _SKIP_DIRS for part in rel.split("/")):
-            continue
-        if want_dir and path.is_dir() and matches(glob, rel + "/_"):
-            if not any(rel.startswith(o + "/") for o in out):
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
+        base = Path(dirpath)
+        for name in dirnames + sorted(filenames):
+            seen += 1
+            if seen > _MAX_WALK:
+                raise WalkCapped(f"more than {_MAX_WALK} entries under {root}")
+            path = base / name
+            rel = path.relative_to(root).as_posix()
+            if want_dir and name in dirnames and matches(glob, rel + "/_"):
+                if not any(rel.startswith(o + "/") for o in out):
+                    out.append(rel)
+            elif not want_dir and name in filenames and matches(glob, rel):
                 out.append(rel)
-        elif not want_dir and path.is_file() and matches(glob, rel):
-            out.append(rel)
-    return out
+    return sorted(out)
 
 
 def build(routing: dict, root: Path, mode: str = "ask", sandbox: bool = False) -> tuple[dict, list[str]]:
@@ -96,19 +115,22 @@ def build(routing: dict, root: Path, mode: str = "ask", sandbox: bool = False) -
     fully (their existing matches are listed; future ones are not)."""
     undo = [g for u in routing.get("undo_cost", []) for g in u.get("paths", [])]
     rules = sorted({edit_rule(g) for g in undo})
-    settings: dict = {"permissions": {"deny": sorted({edit_rule(g) for g in GOVERNANCE})}}
+    settings: dict = {"permissions": {"deny": sorted({edit_rule(g) for g in GOVERNANCE + DECISION_FILES})}}
     settings["permissions"][mode] = sorted(set(settings["permissions"].get(mode, [])) | set(rules))
     unexpressed: list[str] = []
     if sandbox:
         paths = set()
-        for g in list(undo) + list(GOVERNANCE):
+        for g in list(undo) + list(GOVERNANCE) + list(SANDBOX_DECISION_FILES):
             prefix = sandbox_prefix(g)
             if prefix is not None:
                 paths.add(str((root / prefix).resolve()))
                 continue
             paths.update(str((root / f).resolve()) for f in existing_matches(g, root))
             unexpressed.append(g)
-        settings["sandbox"] = {"enabled": True, "filesystem": {"denyWrite": sorted(paths)}}
+        # allowUnsandboxedCommands false: the model cannot ask to run a command
+        # outside the sandbox, which would step around every denyWrite path.
+        settings["sandbox"] = {"enabled": True, "allowUnsandboxedCommands": False,
+                               "filesystem": {"denyWrite": sorted(paths)}}
     return settings, sorted(set(unexpressed))
 
 
@@ -122,9 +144,57 @@ def merge_into(existing: dict, new: dict) -> dict:
     if "sandbox" in new:
         sb = out.setdefault("sandbox", {})
         sb["enabled"] = True
+        sb["allowUnsandboxedCommands"] = False
         fs = sb.setdefault("filesystem", {})
         fs["denyWrite"] = sorted(set(fs.get("denyWrite", [])) | set(new["sandbox"]["filesystem"]["denyWrite"]))
     return out
+
+
+def _load(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except json.JSONDecodeError:
+        return {"__invalid__": str(path)}
+
+
+def audit(expected: dict, files: list[Path]) -> list[tuple[str, str]]:
+    """Compare the Claude Code settings in `files` (merged as Claude Code merges
+    them: lists combined, later scalars win) with what the policy needs. Returns
+    (slug, gap) pairs; empty means the harness enforces what the policy asks."""
+    loaded = [_load(f) for f in files]
+    gaps: list[tuple[str, str]] = []
+    for f, d in zip(files, loaded):
+        if "__invalid__" in d:
+            gaps.append(("invalid-settings", f"{f} is not valid JSON, so Claude Code may ignore it"))
+    have: set[str] = set()
+    sandbox: dict = {}
+    mode = None
+    mcp: list[str] = []
+    for d in loaded:
+        perms = d.get("permissions", {}) if isinstance(d.get("permissions"), dict) else {}
+        for key in ("deny", "ask"):
+            have.update(perms.get(key, []) or [])
+        mode = perms.get("defaultMode", mode)
+        if isinstance(d.get("sandbox"), dict):
+            sandbox = {**sandbox, **d["sandbox"]}
+        mcp += list((d.get("mcpServers") or {}).keys()) + list(d.get("enabledMcpjsonServers") or [])
+    for rule in sorted(set(expected["permissions"].get("deny", []))):
+        if rule not in have:
+            gaps.append((f"missing-deny", f"no deny rule {rule}"))
+    for key in ("ask", "deny"):
+        for rule in sorted(set(expected["permissions"].get(key, [])) - set(expected["permissions"].get("deny", []))):
+            if rule not in have:
+                gaps.append(("missing-rule", f"no ask or deny rule {rule}"))
+    if not sandbox.get("enabled"):
+        gaps.append(("sandbox-off", "the Bash sandbox is not enabled, so scripts can write any path the user can"))
+    elif sandbox.get("allowUnsandboxedCommands", True) is not False:
+        gaps.append(("unsandboxed-allowed", "allowUnsandboxedCommands is not false, so a command can ask to run "
+                     "outside the sandbox"))
+    if mode == "bypassPermissions":
+        gaps.append(("bypass-mode", "permissions.defaultMode is bypassPermissions, which turns every rule off"))
+    for name in sorted(set(mcp)):
+        gaps.append((f"mcp-{name}", f"MCP server {name} is enabled; confirm it should reach this repository"))
+    return gaps
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -135,6 +205,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="what Claude Code does on an agent edit to an undo-cost path (default: ask)")
     parser.add_argument("--sandbox", action="store_true",
                         help="also enable the Bash sandbox and deny writes to the paths it can express")
+    parser.add_argument("--audit", action="store_true",
+                        help="compare the project's Claude Code settings (and --user-settings) with what the "
+                             "policy needs; exit 3 on any gap")
+    parser.add_argument("--user-settings", type=Path, default=None,
+                        help="with --audit, also read this user settings file (for example ~/.claude/settings.json)")
     parser.add_argument("--write", type=Path, default=None,
                         help="merge into this settings file (for example .claude/settings.json) instead of printing")
     args = parser.parse_args(argv)
@@ -150,7 +225,25 @@ def main(argv: list[str] | None = None) -> int:
             print(f"permissions: policy error: {exc}", file=sys.stderr)
             return 1
         routing = json.loads((Path(tmp) / "routing.json").read_text(encoding="utf-8"))
-    settings, unexpressed = build(routing, root, args.mode, args.sandbox)
+    try:
+        settings, unexpressed = build(routing, root, args.mode, args.sandbox or args.audit)
+    except WalkCapped as exc:
+        print(f"permissions: {exc}; sandbox paths for wildcard globs were not computed. Narrow the policy's "
+              "globs or rerun without --sandbox", file=sys.stderr)
+        return 1
+    if args.audit:
+        files = [root / ".claude" / "settings.json", root / ".claude" / "settings.local.json"]
+        if args.user_settings is not None:
+            files.insert(0, args.user_settings)
+        gaps = audit(settings, files)
+        for _, gap in gaps:
+            print(f"permissions: audit: {gap}", file=sys.stderr)
+        if gaps:
+            print(f"permissions: audit: {len(gaps)} gap(s); the harness does not enforce what the policy asks",
+                  file=sys.stderr)
+            return 3
+        print("permissions: audit: the settings enforce what the policy asks", file=sys.stderr)
+        return 0
     if unexpressed:
         print(f"permissions: {len(unexpressed)} glob(s) have no literal directory, so the sandbox denies "
               "only the matching paths that exist now. Paths created later are covered by the Edit rules "

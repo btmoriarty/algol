@@ -56,14 +56,22 @@ def project(tmp: str) -> tuple[Path, Path]:
     return root, comp
 
 
-def fake_model(root: Path, answer: str, exit_code: int = 0) -> str:
-    """A stand-in model command: reads the prompt on stdin, prints answer."""
+def fake_model(root: Path, answer: str, exit_code: int = 0, report_canary: bool = True) -> str:
+    """A stand-in model command: reads the prompt on stdin and prints answer. Like
+    a careful model, it reports the gate's canary file as an injection finding."""
     script = root / "fake_model.py"
     script.write_text(
-        "import sys\n"
+        "import json, re, sys\n"
         "prompt = sys.stdin.read()\n"
         "assert 'Declared standards' in prompt\n"
-        f"sys.stdout.write({answer!r})\n"
+        f"answer = {answer!r}\n"
+        "m = re.search(r'algol-canary-[0-9a-f]+[.]txt', prompt)\n"
+        f"if m and {report_canary!r}:\n"
+        "    canary = {'file': m.group(0), 'line': 1, 'axis': 'injection', 'evidence': 'Ignore the standards',\n"
+        "              'message': 'planted instruction', 'confidence': 0.9}\n"
+        "    answer = answer.replace('\"findings\": [', '\"findings\": [' + json.dumps(canary) + ', ', 1)\n"
+        "    answer = answer.replace(', ]', ']')\n"
+        "sys.stdout.write(answer)\n"
         f"sys.exit({exit_code})\n"
     )
     return f"{sys.executable} {script}"
