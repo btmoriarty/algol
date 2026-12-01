@@ -1,69 +1,107 @@
-# Algol gate for GitHub Actions: review a pull request from outside the agent's reach.
+# Algol gate for GitHub Actions.
 #
-# Copy this file to .github/workflows/algol-gate.yml in the governed repository.
-# It runs Algol from its own repository at a pinned ref, reads the policy, the
-# record and .algol/allowed_signers from the target branch rather than the pull
-# request, reviews the pull request's head commit, and fails while review work is
-# undone. Decisions in the pull request's own record count only when signed.
+# Copy this file to .github/workflows/algol-gate.yml in the governed repository
+# and make the "gate" job a required status check. Read
+# skills/algol/references/deployment.md in the Algol repository first: the
+# guarantees below hold only with the repository settings it lists.
 #
-# Limit: for pull_request events GitHub runs the workflow file from the pull
-# request itself, so a pull request that edits this file changes the check that
-# judges it. Make this a required workflow from a protected ref, and require
-# owner review for .github/workflows/ with CODEOWNERS.
+# How it keeps the pull request out of its own review:
+# - It triggers on pull_request_target, so GitHub runs this file as it stands on
+#   the target branch. A pull request that edits this file does not change the
+#   check that runs on it.
+# - It never checks out or runs the pull request's code. It fetches the pull
+#   request's commits as git objects and reads them; the working tree is the
+#   target branch.
+# - It runs Algol from its own repository at a pinned full commit id, fetched
+#   into the runner's temp directory outside the governed checkout.
+# - It reads the policy, the record and .algol/allowed_signers from the target
+#   branch. Decisions in the pull request's own record count only when signed
+#   (set ALGOL_REQUIRE_SIGNED).
+# - Event values reach the script through environment variables, never through
+#   ${{ }} inside the script, so a branch name cannot inject shell.
 #
-# Requires: an .algol/policy.toml on the target branch. For signed decisions, an
-# .algol/allowed_signers file on the target branch and SSH-signed commits for
-# the decisions recorded in .algol/events.jsonl.
+# Repository variables (Settings, Secrets and variables, Variables):
+#   ALGOL_REQUIRE_SIGNED  "true" to count only signed decisions from the pull request
+#   ALGOL_WAIVE           engines accepted as not run, space-separated, for
+#                         example "gauntlet"; each waiver is printed in the log
+#   ALGOL_MODEL_COMMAND   a model command with no tools, for policy-review; leave
+#                         unset to waive policy-review, which the log then says
+# Repository secret, only if ALGOL_MODEL_COMMAND is set:
+#   ANTHROPIC_API_KEY     passed to the model command and nothing else
 
 name: algol-gate
 
 on:
-  pull_request:
-  merge_group:   # with a merge queue, this reviews the exact commit that will merge
+  pull_request_target:
+  merge_group:
+  push:
+    branches: [main]   # post-merge audit of what actually landed
 
 permissions:
   contents: read
 
 env:
-  # Pin Algol to a release tag or a full commit id. A branch name is not a pin.
-  ALGOL_REF: master
+  ALGOL_REPO: https://github.com/btmoriarty/algol.git
+  # A full commit id. Update it deliberately, after reading the changelog.
+  ALGOL_SHA: 1e498bb3e5806629274b06f090b3084ecbe266c8
 
 jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out the governed repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Fetch Algol at the pinned commit
+        run: |
+          git init -q "$RUNNER_TEMP/algol"
+          git -C "$RUNNER_TEMP/algol" fetch -q --depth 1 "$ALGOL_REPO" "$ALGOL_SHA"
+          git -C "$RUNNER_TEMP/algol" checkout -q FETCH_HEAD
 
-      - name: Check out Algol at the pinned ref
-        uses: actions/checkout@v4
-        with:
-          repository: btmoriarty/algol
-          ref: ${{ env.ALGOL_REF }}
-          path: .algol-tool
+      - name: Fetch the governed repository and select the change
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          MQ_HEAD: ${{ github.event.merge_group.head_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          git init -q governed
+          cd governed
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          git fetch -q --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
+          case "$EVENT" in
+            pull_request_target)
+              git fetch -q --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/algol/head"
+              BASE="$PR_BASE"; HEAD="$PR_HEAD" ;;
+            merge_group)
+              git fetch -q --no-tags origin "$MQ_HEAD"
+              BASE="$MQ_BASE"; HEAD="$MQ_HEAD" ;;
+            push)
+              BASE="$PUSH_BEFORE"; HEAD="$PUSH_AFTER" ;;
+          esac
+          # The working tree is the trusted base, never the change.
+          git checkout -q --detach "$BASE"
+          echo "ALGOL_BASE=$BASE" >> "$GITHUB_ENV"
+          echo "ALGOL_HEAD=$HEAD" >> "$GITHUB_ENV"
 
       - name: Run the gate
+        working-directory: governed
+        env:
+          REQUIRE_SIGNED: ${{ vars.ALGOL_REQUIRE_SIGNED }}
+          WAIVE: ${{ vars.ALGOL_WAIVE }}
+          MODEL_COMMAND: ${{ vars.ALGOL_MODEL_COMMAND }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          if [ "${{ github.event_name }}" = "merge_group" ]; then
-            BASE="${{ github.event.merge_group.base_sha }}"
-            HEAD="${{ github.event.merge_group.head_sha }}"
+          set -- --root "$PWD" --compiled "$PWD/.algol/compiled" \
+                 --base "$ALGOL_BASE" --head "$ALGOL_HEAD" --policy-ref "$ALGOL_BASE" --enforce
+          if [ "$REQUIRE_SIGNED" = "true" ]; then set -- "$@" --require-signed-decisions; fi
+          for engine in $WAIVE; do set -- "$@" --waive "$engine"; done
+          if [ -n "$MODEL_COMMAND" ]; then
+            set -- "$@" --run-policy-review "$MODEL_COMMAND" --model-env ANTHROPIC_API_KEY
           else
-            BASE="origin/${{ github.base_ref }}"
-            HEAD="${{ github.event.pull_request.head.sha }}"
+            set -- "$@" --waive policy-review
           fi
-          python3 .algol-tool/skills/algol/tools/gate.py \
-            --compiled .algol/compiled \
-            --base "$BASE" --head "$HEAD" \
-            --policy-ref "$BASE" \
-            --enforce
-          # Add --require-signed-decisions once .algol/allowed_signers is on the target branch.
-
-      - name: Keep the review manifest
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: algol-manifest
-          path: .algol/runs/manifest-*.json
-          if-no-files-found: ignore
+          python3 "$RUNNER_TEMP/algol/skills/algol/tools/gate.py" "$@"

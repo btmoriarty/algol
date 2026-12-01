@@ -35,10 +35,15 @@ With `--head` or `--staged`, the gate resolves the change to fixed object ids
 before reading anything: `--head` becomes its commit id, and the staged index is
 written to a tree wrapped in a snapshot commit whose parent is HEAD. A branch
 that moves, or an index re-staged during review, cannot change what is read.
-Each run writes `.algol/runs/manifest-*.json` with the commit, tree, policy hash,
-and the blob id of every reviewed file. `merge_check.py --latest --commit <merge>`
-exits 3 if the merge changes files the review did not cover or carries different
-bytes for a reviewed file.
+Each run writes `.algol/runs/manifest-*.json` after its verdict, with the
+commit, tree, policy hash, the blob id and mode of every reviewed file, and the
+verdict with its waivers and failures. `merge_check.py --manifest <file> --commit
+<merge>` exits 3 if the review did not pass, or if the merge changes files the
+review did not cover or carries different bytes or modes for a reviewed file.
+`--latest` reads the newest manifest in the working tree, which anyone who can
+write the checkout can forge; keep manifests where the author cannot write. In
+CI, the template's `merge_group` run reviews the exact merge commit, and its
+`push` run audits what landed.
 
 ### Trusted policy and signed decisions
 
@@ -55,7 +60,12 @@ Every decision stores a digest of the evidence it was made on. A decided finding
 that now carries different evidence is listed as needing a new decision, and
 `--enforce` counts it as undecided. Governance findings name the new content by
 blob id, so approving one version of `.claude/settings.json` does not approve the
-next. `docs/ci/algol-gate.yml` wires these together for GitHub Actions.
+next. `docs/ci/algol-gate.yml` wires these together for GitHub Actions, and
+`references/deployment.md` lists the repository settings they depend on.
+Signatures must be SSH signatures; git's signing programs are pinned for the
+check, and global and system git configuration is ignored. Decisions already on
+the trusted ref are not re-verified, so a squash or rebase merge does not erase
+them.
 
 ### The model command
 

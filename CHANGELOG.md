@@ -76,6 +76,15 @@ Second batch from the same review: the reviewer's blind spots.
 - An undecided finding in a touched file stays open, and counts under `--enforce`, when the next engine answer leaves it out.
 - 12 new tests. 321 tests total.
 
+Third batch from the same review: deployment.
+
+- The CI template is rebuilt. It runs on `pull_request_target`, so the target branch's copy of the workflow judges the pull request, reads the pull request's commits as git objects without checking them out, fetches Algol with plain git at a pinned full commit id into the runner's temp directory, passes event values through environment variables, and adds `merge_group` and post-merge `push` runs. Waivers, signed decisions and the model command are repository variables.
+- New `references/deployment.md`: the required check, CODEOWNERS paths, branch protection, signing keys, engines in CI, and what a pass means.
+- `signatures.py` accepts SSH signatures only and pins git's signing programs with global and system config ignored. Decisions already on the trusted ref are not re-verified, so squash and rebase merges keep them.
+- The manifest is written after the verdict and records it, with waivers, failures and file modes. `merge_check.py` refuses a review that did not pass, compares modes, and warns that `--latest` is forgeable.
+- The gate refuses a compiled directory outside the root or reached through a symlink, and does not report drift when routing from a trusted ref with nothing compiled on disk.
+- `enforce: pass` now says that model review and imported findings are assertions.
+
 ## Unreleased (2026-11-10)
 
 Fixes from a code review. 210 tests total.

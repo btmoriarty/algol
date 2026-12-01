@@ -29,6 +29,7 @@ v0.16.0, local scope. See `docs/DESIGN.md` for the full design and each `referen
 - Composed axes: testing to evidence-locked-uat, efficiency to applying-formal-rigor. `tools/compose_adapter.py`, `references/composition.md`.
 - Harness permissions: `tools/permissions.py` writes Claude Code permission rules and Bash sandbox paths from the policy, so the harness enforces what the hook only advises. `references/harness-permissions.md`.
 - Merge check and signatures: `tools/merge_check.py` compares a merge with the gate's manifest; `tools/signatures.py` accepts a decision only from a commit signed by an allowed signer. `references/pr-gate.md`.
+- Deployment: `docs/ci/algol-gate.yml` and `references/deployment.md`, the CI template and the repository settings the guarantees depend on.
 - Hooks: a non-modifying reversibility guard and a collector reporter. `tools/hooks.py`, `references/hooks.md`.
 
 ## Running the engines from a Claude Code session

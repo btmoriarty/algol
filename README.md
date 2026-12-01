@@ -82,8 +82,11 @@ Algol runs inside the repository it governs. Against a coding agent that can
 write to that repository, a check is only as strong as where it runs.
 
 - **Run it where the agent cannot write.** `docs/ci/algol-gate.yml` runs a
-  pinned Algol in CI, reads the policy and allowed signers from the target
-  branch with `--policy-ref`, and fails with `--enforce`. Inside the agent's own
+  pinned Algol in CI from the target branch's copy of the workflow
+  (`pull_request_target`), reads the pull request's commits without running
+  them, takes the policy, record and allowed signers from the target branch, and
+  fails with `--enforce`. `skills/algol/references/deployment.md` lists the
+  repository settings these guarantees depend on. Inside the agent's own
   checkout, the gate still flags changes to anything under `.algol/`,
   `.github/workflows/`, `.claude/`, `CLAUDE.md` and `.mcp.json`, and decisions
   that skipped `decide.py`, but an agent that rewrites Algol itself defeats those
@@ -101,8 +104,9 @@ write to that repository, a check is only as strong as where it runs.
   the finding as undecided.
 - **Review binds to fixed objects, and merge has to be checked.** With `--head`
   or `--staged` the gate pins the change to a commit before reading it and
-  writes a manifest; `merge_check.py` confirms the merged bytes are the reviewed
-  ones. A merge queue's `merge_group` run reviews the exact commit that merges.
+  writes a manifest after the verdict; `merge_check.py` confirms the merged
+  bytes and file modes are the reviewed ones, and refuses a review that did not
+  pass. A merge queue's `merge_group` run reviews the exact commit that merges.
   A working-tree run cannot be pinned.
 - **The model command sees the change, not your environment.** It runs with a
   short environment allowlist, an empty working directory, and seclint's secret
