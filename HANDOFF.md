@@ -30,7 +30,7 @@ Read this before doing anything in this repo. Every path is absolute, and every 
 - 2026-08-01: Algol is a complement to review tools. Never describe it as finding more bugs. See the memory algol-repo-facts.
 - CI rebuilds and commits algol.skill on every push to master, so feature commits never include algol.skill.
 - Render the cheatsheet only after a batch of changes is tested. See the memory algol-doc-maintenance.
-- 2026-12-01: Algol stays off resumes and CVs until a write-up shows it working on a real repository over several weeks.
+- 2026-12-01: Algol stayed off the M3 CV pending evidence. Later the same day Brian set the bar: evidence that it is useful in principle (qualify.py, ablation.py, a threat-coverage table), not evidence that anyone uses it. Whether the CV condition becomes "once the ablation results exist" is his call, not yet made.
 
 ## Open, to pick up here
 
