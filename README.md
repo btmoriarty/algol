@@ -10,7 +10,7 @@ A project where more than one person, or more than one engine, reviews code, and
 
 ## What you get
 
-You stop deciding review depth by gut. Algol routes by policy and undo-cost, so a schema migration or a payments change escalates on its own and a typo fix does not burn a deep review. You get one record instead of scattered findings across your scanners (any tool that writes SARIF), the policy review, and the deep tier, and it never quietly turns a heuristic guess into a verified result, so you can see what was checked versus what was estimated. Your decisions do not evaporate: a "won't fix" carries the one or two conditions that would reopen it, and the standards themselves are a versioned file a new contributor inherits.
+You stop deciding review depth by gut. Algol routes by policy and undo-cost, so a schema migration or a payments change escalates on its own and a change outside those paths does not burn a deep review (routing reads paths, not the size of the edit). You get one record instead of scattered findings across your scanners (any tool that writes SARIF), the policy review, and the deep tier, and it never quietly turns a heuristic guess into a verified result, so you can see what was checked versus what was estimated. Your decisions do not evaporate: a "won't fix" carries the one or two conditions that would reopen it, and the standards themselves are a versioned file a new contributor inherits.
 
 ## Why these defaults
 
@@ -68,9 +68,9 @@ A decision is only useful if it stays attached to the finding it was made on.
 A finding's id is set once, from the file, line, and claim where it was first
 seen, and is stored in the record. When code moves, the same rule fires on the
 same text at a new line; reconcile then moves the finding to that line, and its
-id and disposition go with it. If the text itself changed, the finding counts
-as new and asks for a decision again, because an edit is a reason to look
-again. Findings are not retired automatically: a finding whose code is gone
+id and disposition go with it. If code moved and its text also changed, the finding counts as new and asks
+for a decision again. An edit that leaves a finding on the same line keeps the
+existing finding and its decision, so re-check decisions on lines you change. Findings are not retired automatically: a finding whose code is gone
 stays in the record until someone removes it, since a partial run (the gate
 collects on changed files only) cannot tell a fixed finding from one it did not
 scan. The rules are in

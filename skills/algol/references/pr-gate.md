@@ -34,7 +34,12 @@ to do on its own, and recommends the rest:
 Then it reports the run-over-run delta:
 
 - **new**: findings not in the prior record, split into:
-  - **new_signal**: a real engine touched them. These are what the gate surfaces.
+  - **new_signal**: a real engine reported them, or a native collector found an
+    exposed secret. These are what the gate surfaces, with each source's message
+    and evidence. Engine output imported by a separate reconcile run is already in
+    the record and shows as carried; fold policy-review and `/code-review` into the
+    gate run (`--run-policy-review`, `--policy-review-output`,
+    `--code-review-output`) to see them as new.
   - **new_floor**: native-collector-only findings (the silent floor). Reported as
     a quiet count, never as a peer of a signal finding; `--show-floor` lists them.
     Since the gate itself runs only the collectors, its own new findings are all
@@ -64,5 +69,7 @@ python skills/algol/tools/gate.py --base origin/main --dry-run      # preview, d
 Defaults: reads `.algol/compiled/` and `<root>/.algol/record.json`, writes the
 updated record back unless `--dry-run`. `--root` defaults to two levels up from
 `--compiled`, and the record follows the root, so a run from a subdirectory
-still merges into the project's record. Wire it as a pre-merge check so every change passes the gate and
+still merges into the project's record. `.algol/compiled` itself is looked up from
+the current directory, so pass `--compiled` with the project's path when you run
+from a subdirectory. Wire it as a pre-merge check so every change passes the gate and
 the record is the project's running account of what was found and decided.

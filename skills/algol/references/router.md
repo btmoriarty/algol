@@ -32,7 +32,11 @@ scrutiny on their own: a change touching an irreversible path (a schema
 migration, a public API, payments) escalates to the deep tier even without
 another flag. Model: the one-way vs two-way door.
 
-## Copy-pasteable commands, silent on low-risk
+## Commands to run, quiet on low-risk
+
+Commands for Algol's own tools run as pasted. The external engines (gauntlet,
+evidence-locked-uat, applying-formal-rigor) get a commented how-to with
+placeholders such as `<id>` to fill in.
 
 `--format commands` renders the recommendation as the exact command to run each
 engine, deepest first, with the changed paths filled in: the real one-liner for

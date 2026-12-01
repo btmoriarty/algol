@@ -8,7 +8,7 @@ Algol is the policy, evidence, and decision layer around your Claude Code review
 
 ## What you get
 
-1. **Review depth by policy, not gut.** An irreversible change, a migration or a payments path, draws a deep-review recommendation on undo-cost alone; a typo does not.
+1. **Review depth by policy, not gut.** An irreversible change, a migration or a payments path, draws a deep-review recommendation on undo-cost alone. Routing reads paths, not the size of the edit, so a one-line change in those paths escalates too; a change outside them does not.
 2. **One result record after the engines run,** each finding with its source and basis kept.
 3. **Each finding keeps the strength its source gave it.** A scanner hit stays heuristic; a model panel raises a finding to model_corroborated; verified is reserved for a deterministic verifier. Two guesses agreeing never make verified.
 4. **A disposition keeps its rationale** and the conditions that would reopen it. A missing reopen condition is allowed, and flagged.
@@ -56,11 +56,7 @@ seclint/aws-access-key      src/auth.py:2     heuristic
 seclint/os-system           src/auth.py:4     heuristic
 brevlint/todo-marker        docs/readme.md:5  heuristic
 ```
-Record a decision through the Python record API (there is no disposition command yet); it persists on reload with state, rationale, reopen condition, and actor:
-```python
-rec.set_disposition(r, todo.id, "accept", "known, tracked in the docs ticket",
-                    reopens_if=["if the file ships to users with the TODO still present"], by="brian")
-```
+Record a decision with `decide.py set <id> --state accept --rationale ... --reopens-if ...`; it persists on reload with state, rationale, reopen condition, and actor, and is logged to `.algol/events.jsonl`.
 
 **The honest gap.** The in-repo tools produce four heuristic findings. The migration reads `model_corroborated` only when a real `gauntlet` record is folded in with a second `reconcile ... --gauntlet gaunt.json --base .algol/record.json`. That external step does not run in this harness, so it is not shown. A `verified` finding requires a deterministic verifier.
 

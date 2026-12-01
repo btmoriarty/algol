@@ -15,8 +15,9 @@ The collectors are deterministic, so they are pure code. policy-review reasons,
 so the reasoning runs in a model and the code does the parts that must be exact:
 building the input and enforcing the output shape. That split keeps the honest
 boundary. A model pass is reasoned, not verified, so its rows enter reconcile as
-heuristic like any collector's; only the deep tier or an ultra pass raises a
-finding to verified. policy-review never claims that.
+heuristic like any collector's; only a deterministic verifier (an
+evidence-locked-uat FAIL with reproduction evidence) reaches verified, and the
+deep tier reaches model_corroborated. policy-review never claims that.
 
 ## The two steps
 

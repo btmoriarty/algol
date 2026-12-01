@@ -11,6 +11,14 @@ Three barriers to daily use, found in a first-run trial on a real repository.
 - SKILL.md tells a Claude Code session how to fold policy-review and `/code-review` results into the record.
 - 14 new tests. 225 tests total.
 
+Fixes from the Codex operational review (docs/reviews/codex_operational_2026-12-01.md).
+
+- A UAT result can no longer claim `verified` without proof. The verdict sets a ceiling: FAIL with reproduction evidence reaches verified, FAIL without evidence and any PASS stop at heuristic, INCONCLUSIVE stays hypothesis, and a finding's own tier can only lower that.
+- The gate report shows the work. Exposed-secret findings (AWS key, private key, hardcoded password) are never floor, so a found credential no longer leaves the headline at 0. Each finding shows what each source said and its evidence, an undecided earlier finding that fires again is listed as still open, and a disposed one shows its rationale.
+- The hooks follow the current Claude Code contract. Advice reaches Claude as `hookSpecificOutput.additionalContext`, block mode returns a deny with a reason, both exit 0, and the post-write reporter runs only the collectors the policy scopes to the file. Before, the warnings went to stderr on exit 0, which Claude never sees.
+- Docs corrected where they claimed what the code does not do: no decision command (there is one), gauntlet reaching verified (it stops at model_corroborated), a typo never drawing deep review (routing reads paths), an edit always asking for a new decision (a same-line edit keeps it), cross-tool SARIF merging (claims are namespaced by tool), secrets never entering the record (only seclint masks), walkthrough outputs presented as transcripts, and the cheat sheet's reconcile examples missing `--base`.
+- 14 more tests. 239 tests total.
+
 ## Unreleased (2026-11-10)
 
 Fixes from a code review. 210 tests total.

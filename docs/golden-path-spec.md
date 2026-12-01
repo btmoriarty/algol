@@ -93,7 +93,7 @@ brevlint/todo-marker        docs/readme.md:5  status=heuristic
 ```
 (Fold in a real gauntlet record with a second `reconcile ... --gauntlet gaunt.json --base .algol/record.json` to get the migration finding. Its status is `verified` now, `model_corroborated` after the decided tier change.)
 
-5. Disposition, through the Python record API (there is no disposition command yet). `set_disposition` returns the Disposition object and prints nothing:
+5. Disposition, through the Python record API (the fixture drives the library directly; `decide.py set` is the command for the same step). `set_disposition` returns the Disposition object and prints nothing:
 ```python
 import sys; sys.path.insert(0, "<ALGOL>/skills/algol/tools")
 import record as rec

@@ -13,7 +13,8 @@ A Record holds Findings. A Finding is a claim at a location, carrying every
 Observation that produced it and, once a human decides, a Disposition.
 
 - Observation: source, verification tier, confidence, evidence, message. A tier
-  is one of hypothesis, heuristic, inference, verified, ordered low to high.
+  is one of hypothesis, heuristic, inference, model_corroborated, verified,
+  ordered low to high.
 - Finding.status is the highest tier among its observations. This is honest
   because a tier comes from a source, never from merging: a finding is
   "verified" only when a source that verified it says so.
@@ -61,8 +62,10 @@ folds them into one Record.
   a base finding with the same file and claim that carries identical, non-empty
   evidence text and was not matched in place this run. If there is one, the
   finding moves to the new line and keeps its id, observations, and disposition;
-  the nearest old line wins when several qualify. Edited code is a new finding:
-  changed evidence does not re-anchor, so the decision is asked again.
+  the nearest old line wins when several qualify. Code that moved and changed is a new finding: changed evidence
+  does not re-anchor, so the decision is asked again. An edit that leaves the
+  finding at the same file, line and claim keeps the existing finding and its
+  decision.
   Evidence is whatever the source recorded: brevlint keeps the line text, while
   seclint keeps only the matched snippet, so a removed seclint hit and a new
   identical one elsewhere in the same file can share an identity. The gate

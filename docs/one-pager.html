@@ -119,7 +119,7 @@ seclint/aws-access-key      src/auth.py:2     <span class="warn">heuristic</span
 seclint/os-system           src/auth.py:4     <span class="warn">heuristic</span>
 brevlint/todo-marker        docs/readme.md:5  <span class="warn">heuristic</span></pre></div>
 
-    <div class="grp"><span class="s">disposition · Python record API, returns a Disposition, stdout and stderr empty</span><pre><span class="py">>>> disp = rec.set_disposition(r, todo.id, "accept",
+    <div class="grp"><span class="s">disposition · decide.py set, with reopens-if, logged to events.jsonl</span><pre><span class="py">>>> disp = rec.set_disposition(r, todo.id, "accept",
       "known, tracked in the docs ticket",
       reopens_if=["if the file ships with the TODO"], by="brian")</span>
 <span class="mut"># after reload: state=accept, rationale + reopens_if preserved, by=brian, <span class="ok">status=heuristic</span></span></pre></div>

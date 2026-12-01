@@ -16,7 +16,7 @@ Nothing here can reach `verified`; only a deterministic verifier does that.
 | SARIF | Algol evidence row |
 |-------|--------------------|
 | `runs[].tool.driver.name` | slugged into the `rule_id` prefix, so it becomes the finding's `source` (e.g. `semgrep-oss`, `codeql`) |
-| `result.ruleId` (or `ruleIndex`, or `rule.id`) | the rest of `rule_id`; this is the finding's `claim`, so two tools flagging the same rule at the same spot merge |
+| `result.ruleId` (or `ruleIndex`, or `rule.id`) | the rest of `rule_id`. The finding's claim is the whole `rule_id`, tool prefix included, so two different tools flagging the same rule at the same spot stay separate findings; repeat runs of one tool merge |
 | `physicalLocation.artifactLocation.uri` | `file` (uri scheme stripped, percent-decoding applied) |
 | `region.startLine` / `startColumn` | `line` / `col` (default 1 when absent) |
 | `region.snippet.text` | `evidence`; falls back to the message, then the rule id |
@@ -28,7 +28,9 @@ every anchor the tool gave is kept.
 
 ## What is dropped, and counted
 
-The adapter never invents a location, a rule, or a verdict. It drops a result
+The adapter never invents a file or a verdict. Two defaults apply: a missing
+start line becomes line 1, and a missing rule id becomes `unknown`. A location
+given only by artifact index is not supported. Otherwise it drops a result
 rather than guess, and reports the count on stderr so a silent truncation never
 reads as full coverage:
 

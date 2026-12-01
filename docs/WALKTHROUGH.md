@@ -1,7 +1,8 @@
 # Walkthrough
 
 A full pass on a small project, the way you would use Algol after cloning it from
-GitHub. Every command and output below is real. Assume you cloned Algol to
+GitHub. Every command below runs as shown. The outputs are trimmed summaries of what each
+command reports, not verbatim transcripts; the router, for one, prints JSON. Assume you cloned Algol to
 `~/tools/algol` and your project is `acme`; the examples use `$ALGOL` for the
 clone path.
 
@@ -122,31 +123,30 @@ python3 $ALGOL/skills/algol/tools/reconcile.py \
 ```
 deep-tier verdict: NO-GO
 reopens-if seeds : ['reopens if the DROP is removed or guarded behind a reversible migration']
-migration finding: verified (from gauntlet)
+migration finding: model_corroborated (from gauntlet)
 ```
 
-The migration finding reads `verified` because gauntlet verified it. A collector
-row on the same line would stay `heuristic` next to it; Algol never turns a
-heuristic into verified on its own.
+The migration finding reads `model_corroborated` because a gauntlet panel supported
+it. Gauntlet never reaches `verified`, which needs a deterministic verifier that
+kept its reproduction evidence. A collector row on the same line with a different
+claim stays a separate `heuristic` finding; Algol never raises a tier on its own.
 
 ## Step 6: decide, with a reopens-if
 
-There is no disposition command yet, so you use the record library directly:
+Record the decision with `decide.py`. List the findings to get the id, then set
+the disposition with at least one reopens-if condition:
 
-```python
-import sys; sys.path.insert(0, "PATH/TO/algol/skills/algol/tools")
-import record as rec
-r = rec.Record.from_json(open(".algol/record.json").read())
-todo = [f for f in r.findings if f.claim == "brevlint/todo-marker"][0]
-rec.set_disposition(r, todo.id, "accept", "known, tracked in the docs ticket",
-                    reopens_if=["if the file ships to users with the TODO still present"], by="brian")
-open(".algol/record.json", "w").write(r.to_json())
-print(rec.dispositions_without_reopens(r) or "no permanent decisions")
+```
+python3 $ALGOL/skills/algol/tools/decide.py list
+python3 $ALGOL/skills/algol/tools/decide.py set <id> --state accept \
+  --rationale "known, tracked in the docs ticket" \
+  --reopens-if "the file ships to users with the TODO still present" --by brian
 ```
 
-The record is a plain file you commit. A decision without a reopens-if is
-flagged, because a permanent verdict by default is what the record exists to
-prevent.
+decide.py requires one to three reopens-if conditions, or an explicit
+`--no-reopens`, because a permanent verdict by default is what the record exists
+to prevent. Each decision is appended to `.algol/events.jsonl`. The record is a
+plain file you commit.
 
 ## Step 7: the guard (optional)
 
@@ -159,7 +159,7 @@ echo '{"tool_name":"Write","tool_input":{"file_path":"db/migrations/002_add.py"}
 ```
 
 ```
-algol guard: db/migrations/002_add.py is in the 'irreversible' undo-cost class; recommend gauntlet before this change.
+{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "algol guard: db/migrations/002_add.py is in the 'irreversible' undo-cost class; recommend gauntlet before this change."}}
 ```
 
 ## A note on globs

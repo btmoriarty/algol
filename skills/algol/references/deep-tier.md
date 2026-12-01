@@ -17,7 +17,7 @@ A subset of the gauntlet run record:
 - verdict: GO, CONDITIONAL, NO-GO, or SKIPPED when gauntlet's own triage declined
   to run.
 - findings: each with file, line, claim, and either an explicit tier or a
-  `[V]` / `[I]` / `[H]` evidence tag. `[V]` maps to verified, `[I]` to inference,
+  `[V]` / `[I]` / `[H]` evidence tag. `[V]` maps to model_corroborated (gauntlet never reaches verified), `[I]` to inference,
   `[H]` to hypothesis. A finding with no stated tier defaults to heuristic; Algol
   never invents "verified" from a source that did not claim it.
 - conditions: the reopens-if conditions gauntlet recorded. They seed the record's
@@ -36,9 +36,9 @@ not re-triage what gauntlet already triaged.
 The adapter returns observations (folded into findings by the same exact
 correlation reconcile uses for collectors) plus a `deep_tier` block: source,
 verdict, conditions, reopens_if_seeds, and, when skipped, the skip reason. A
-gauntlet finding that shares a line with a collector's heuristic row becomes one
-finding whose status is verified because gauntlet verified it, while the
-heuristic observation stays heuristic. That is the never-upgrade invariant across
+gauntlet finding merges with a collector row only when both share file, line and
+claim; the finding's status is then model_corroborated while the collector's
+observation stays heuristic. With different claims they stay separate findings. That is the never-upgrade invariant across
 the shallow and deep tiers.
 
 ## Boundary

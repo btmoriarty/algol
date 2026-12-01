@@ -22,9 +22,9 @@ Defined once in `skills/algol/tools/evidence.py` (`EvidenceRow`):
 
 `rows_to_json` serializes a list of rows deterministically: sorted by
 (file, line, col, rule_id), sorted keys, trailing newline. Same input, same
-bytes. The `confidence` field is why reconcile can keep a collector's rows
-distinct from an ultra-verified result and never silently upgrade one to the
-other.
+bytes. The `confidence` field records how sure the source is.
+It does not set the tier: reconcile assigns each source's tier, and a collector
+row always enters as heuristic.
 
 ## Path selection
 
@@ -64,8 +64,10 @@ disabled TLS verification, and weak hashing. Each rule carries its own
 confidence, the collector's view of how likely the match is a real problem;
 reconcile still enters every row as heuristic.
 
-Two hygiene features. Matches for secret rules are masked, so a secret never
-lands in the record. A line carrying `seclint:ignore` is skipped, the
+Two hygiene features. Matches for seclint's secret rules are masked, so those
+matches never land in the record. Other sources keep their evidence as given: a
+brevlint long-line row or an imported SARIF result can still carry a secret
+verbatim. A line carrying `seclint:ignore` is skipped, the
 framework-false-positive escape hatch. A rule may also carry an `unless` pattern
 that suppresses it on the same line (how `yaml.load` is cleared when a safe
 loader is named).
@@ -90,4 +92,6 @@ a lint nit as a peer. The gate reports floor findings as a quiet count, not in
 the signal list. The label is by source, not tier: a Semgrep finding imported
 via SARIF is heuristic like a collector row, but it is real signal, so it is not
 floor. Provenance is never dropped, the finding is only demoted in presentation;
-the moment a real engine also touches that line, the finding stops being floor.
+once a real engine reports the same claim at that location, the finding stops
+being floor. Exposed-secret rules (AWS key, private key, hardcoded password) are
+never floor.
