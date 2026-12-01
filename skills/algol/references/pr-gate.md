@@ -19,6 +19,16 @@ python skills/algol/tools/changed.py --root . --base origin/main --head HEAD  # 
 python skills/algol/tools/changed.py --root . --staged                        # the staged index
 ```
 
+### The snapshot under review
+
+With `--staged`, the gate reads each file from the index; with `--head`, from
+the head ref; otherwise from the working tree. The collectors, injectlint and
+policy-review all read that snapshot, so unstaged edits cannot leak into a
+staged review and a PR range is reviewed as committed. The summary names the
+snapshot. Deleted files are routed but not scanned, so deleting a migration or
+an auth module still escalates on undo-cost. A changed file that cannot be read
+as text is listed as skipped instead of dropping out silently.
+
 ## gate.py
 
 Given a change and the compiled policy, the gate does only what Algol is allowed

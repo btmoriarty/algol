@@ -64,6 +64,7 @@ from pathmatch import matches, repo_relative  # noqa: E402
 import changed as changed_mod  # noqa: E402
 import policy_review  # noqa: E402
 import code_review_adapter  # noqa: E402
+import injectlint  # noqa: E402
 
 # How long a model command may take before the gate gives up on it.
 _DEFAULT_MODEL_TIMEOUT = 600
@@ -96,38 +97,63 @@ def _change_paths(paths, root: Path) -> list[str]:
     return out
 
 
+def _worktree_reader(root: Path):
+    def read(rel: str) -> str | None:
+        try:
+            return (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return None
+    read.snapshot = "working tree"
+    return read
+
+
 def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
              base: Record | None,
-             engine_rows: dict[str, list[dict]] | None = None) -> tuple[Record, dict]:
+             engine_rows: dict[str, list[dict]] | None = None,
+             read=None, deleted: list[str] | None = None) -> tuple[Record, dict]:
     """Route the change, collect on the changed files, reconcile into base.
     engine_rows maps an engine name to evidence rows it already produced
-    (policy-review, code-review), folded into the same reconcile.
+    (policy-review, code-review), folded into the same reconcile. `read` maps a
+    path to the text under review (changed.snapshot_reader; the working tree by
+    default). `deleted` paths are routed but not scanned.
     Returns (record, summary). Pure except reading the changed files' text."""
     root = Path(root)
+    read = read or _worktree_reader(root)
     changed = _change_paths(changed, root)
+    deleted = _change_paths(deleted or [], root)
 
-    recommendations = router.recommend(routing, changed)
+    # Deletions route too: removing a migration or an auth module is a change to
+    # an undo-cost path even though there is nothing left to scan.
+    recommendations = router.recommend(routing, changed + deleted)
+
+    texts = {rel: read(rel) for rel in changed}
+    skipped = sorted(rel for rel, t in texts.items() if t is None)
 
     collectors = scanner.get("collectors", {})
     obs_sets = []
     run_keys: set[tuple] = set()          # (file, line, rule_id) seen this run
     collected: dict[str, int] = {}
-    for name, globs in collectors.items():
-        in_scope = [c for c in changed if any(matches(g, c) for g in globs)]
-        rows = []
-        for rel in in_scope:
-            fp = root / rel
-            try:
-                text = fp.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
-            rows.extend(_run_collector(name, rel, text))
+
+    def _fold(name: str, rows) -> None:
         collected[name] = len(rows)
         if rows:
             dicts = [r.to_dict() for r in rows]
             for d in dicts:
                 run_keys.add((d["file"], int(d["line"]), d["rule_id"]))
             obs_sets.append(rc._collector_observations(dicts))
+
+    for name, globs in collectors.items():
+        in_scope = [c for c in changed if any(matches(g, c) for g in globs)]
+        rows = []
+        for rel in in_scope:
+            if texts[rel] is not None:
+                rows.extend(_run_collector(name, rel, texts[rel]))
+        _fold(name, rows)
+
+    # Prompt-injection text matters in any file a model reads, so injectlint runs
+    # on every readable changed file whatever the policy's collector scope.
+    _fold("injectlint", [r for rel in changed if texts[rel] is not None
+                         for r in injectlint.lint_text(rel, texts[rel])])
 
     engines_run: dict[str, int] = {}
     for name, dicts in (engine_rows or {}).items():
@@ -179,6 +205,9 @@ def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
         "carried_with_disposition": sorted(carried_disposed),
         "reappeared_disposed": sorted(reappeared),
         "still_open": sorted(still_open),
+        "snapshot": getattr(read, "snapshot", "working tree"),
+        "skipped": skipped,
+        "deleted": sorted(deleted),
     }
     return record, summary
 
@@ -211,8 +240,14 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
     if summary.get("low_risk"):
         print(f"gate: {summary['changed_files']} changed file(s); low-risk, nothing to review", file=e)
         return
-    print(f"gate: {summary['changed_files']} changed file(s); "
+    print(f"gate: {summary['changed_files']} changed file(s) from the {summary.get('snapshot', 'working tree')}; "
           f"collectors: {summary['collected']}", file=e)
+    if summary.get("deleted"):
+        print(f"gate: {len(summary['deleted'])} deleted file(s) routed, not scanned: "
+              f"{', '.join(summary['deleted'])}", file=e)
+    if summary.get("skipped"):
+        print(f"gate: {len(summary['skipped'])} file(s) could not be read as text and were not scanned: "
+              f"{', '.join(summary['skipped'])}", file=e)
     if summary["recommendations"]:
         print("gate: recommended engines:", file=e)
         for r in summary["recommendations"]:
@@ -308,14 +343,16 @@ def _save_run(root: Path, name: str, text: str) -> Path:
 
 def run_policy_review(root: Path, compiled: Path, paths: list[str], cmd: str,
                       timeout: int, save: bool = True,
-                      touched: dict[str, list[tuple[int, int]]] | None = None) -> list[dict]:
+                      touched: dict[str, list[tuple[int, int]]] | None = None,
+                      read=None) -> list[dict]:
     """Pipe the policy-review prompt for paths to a model command and return the
-    validated findings. `touched` tells the model which lines the change edited.
-    Raises GateEngineError on any failure."""
+    validated findings. `touched` tells the model which lines the change edited;
+    `read` supplies the snapshot's text. Raises GateEngineError on any failure."""
     review = compiled / "REVIEW.md"
     if not review.is_file():
         raise GateEngineError(f"policy-review: compiled REVIEW.md not found: {review}")
-    change_text = policy_review._read_change([root / p for p in paths], None)
+    read = read or _worktree_reader(root)
+    change_text = policy_review.change_block({p: read(p) for p in paths})
     if not change_text.strip():
         raise GateEngineError("policy-review: none of the routed files could be read")
     prompt = policy_review.assemble_prompt(review.read_text(encoding="utf-8"), change_text, touched)
@@ -341,10 +378,18 @@ def run_policy_review(root: Path, compiled: Path, paths: list[str], cmd: str,
     return findings
 
 
-def _policy_rows(findings: list[dict], touched: dict | None) -> list[dict]:
-    """Keep the findings on lines the change touched, say how many fell outside
-    it, and normalize the rest to evidence rows. Without line information (an
-    explicit --changed list), every finding is kept."""
+def _policy_rows(findings: list[dict], touched: dict | None, read=None) -> list[dict]:
+    """Keep the findings whose cited evidence is really in the file at the cited
+    line, then those on lines the change touched; say how many were set aside,
+    and normalize the rest to evidence rows. A model answer is untrusted output:
+    a finding that quotes text the file does not contain is not recorded.
+    Without line information (an explicit --changed list), the line filter is
+    skipped."""
+    if read is not None:
+        findings, unanchored = policy_review.anchored(findings, read)
+        if unanchored:
+            print(f"gate: policy-review: set aside {len(unanchored)} finding(s) whose evidence is not "
+                  "in the file at the cited line (still in the raw answer)", file=sys.stderr)
     if touched is not None:
         findings, dropped = policy_review.within(findings, touched)
         if dropped:
@@ -426,7 +471,20 @@ def main(argv: list[str] | None = None) -> int:
         print("gate: pass --changed, --changed-from, --base, or --staged", file=sys.stderr)
         return 2
 
-    if not changed:
+    # Read the snapshot under review (index, head ref, or working tree) and route
+    # the change's deletions. An explicit file list is read from the working tree.
+    deleted: list[str] = []
+    if args.changed is None and args.changed_from is None:
+        try:
+            deleted = changed_mod.deleted_files(root, args.base, args.head, args.staged)
+        except RuntimeError as exc:
+            print(f"gate: {exc}", file=sys.stderr)
+            return 2
+        read = changed_mod.snapshot_reader(root, args.head, args.staged)
+    else:
+        read = _worktree_reader(root)
+
+    if not changed and not deleted:
         print("gate: no changed files; nothing to do", file=sys.stderr)
         return 0
 
@@ -452,14 +510,15 @@ def main(argv: list[str] | None = None) -> int:
                 findings = run_policy_review(
                     root, args.compiled, paths, args.run_policy_review, args.model_timeout,
                     save=not args.dry_run,
-                    touched={p: touched.get(p, []) for p in paths} if touched is not None else None)
-                engine_rows["policy-review"] = _policy_rows(findings, touched)
+                    touched={p: touched.get(p, []) for p in paths} if touched is not None else None,
+                    read=read)
+                engine_rows["policy-review"] = _policy_rows(findings, touched, read)
         elif args.policy_review_output is not None:
             if not args.policy_review_output.is_file():
                 raise GateEngineError(f"policy-review output not found: {args.policy_review_output}")
             obj = extract_json(args.policy_review_output.read_text(encoding="utf-8"))
             findings = policy_review.validate_finding_set(obj)
-            engine_rows["policy-review"] = _policy_rows(findings, touched)
+            engine_rows["policy-review"] = _policy_rows(findings, touched, read)
         if args.code_review_output is not None:
             if not args.code_review_output.is_file():
                 raise GateEngineError(f"code-review output not found: {args.code_review_output}")
@@ -472,7 +531,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     base = Record.from_json(record_path.read_text(encoding="utf-8")) if record_path.is_file() else None
-    record, summary = run_gate(root, routing, scanner, changed, base, engine_rows)
+    record, summary = run_gate(root, routing, scanner, changed, base, engine_rows,
+                               read=read, deleted=deleted)
 
     out = args.out if args.out is not None else record_path
     if not args.dry_run:

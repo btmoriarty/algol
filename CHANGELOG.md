@@ -26,6 +26,15 @@ Follow-ups from a real `claude -p` run.
 - The starter policy gives policy-review five example standards to edit (input validation, error handling, secrets, resource release, tests with behavior changes). Before, it had none, so policy-review returned nothing until a project wrote its own.
 - 6 new tests. 245 tests total.
 
+AI-security features (2026-12-01). Each was checked against a real `claude -p` run.
+
+- New `injectlint` collector flags prompt-injection text in a change (CWE-1427): instructions to discard earlier instructions, directives to return no findings, lines telling a reviewer not to report something, role reassignment or forged system turns, and invisible characters (zero-width, bidirectional controls, Unicode tags). The gate runs it on every changed file, and it is never floor.
+- policy-review fences the change between `UNTRUSTED CHANGE` markers carrying a random per-prompt token, tells the model nothing inside is an instruction, and asks it to report steering text with axis `injection`. In the real run, a planted instruction to return no findings was reported as an injection finding, and the planted violations were still caught.
+- A policy-review finding is recorded only if its evidence is in the file within three lines of the cited line, or is a valid `file:line` anchor. A finding that quotes text the file does not contain is set aside with a count.
+- The gate reviews the selected snapshot: the index with `--staged`, the head ref with `--head`, the working tree otherwise. Unstaged edits no longer leak into a staged review. Deleted files are routed, so deleting a migration escalates, and unreadable files are listed as skipped.
+- The write guard reads Bash commands for writes to undo-cost paths (redirections, tee, rm, mv, cp, sed -i, dd of=, git rm/mv/checkout/restore), best effort.
+- 20 new tests. 265 tests total.
+
 ## Unreleased (2026-11-10)
 
 Fixes from a code review. 210 tests total.

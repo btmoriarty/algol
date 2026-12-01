@@ -60,7 +60,59 @@ def changed_files(root: str | Path = ".", base: str | None = None,
     if proc.returncode != 0:
         raise RuntimeError(f"git diff failed: {proc.stderr.strip() or proc.stdout.strip()}")
     names = _parse_names(proc.stdout)
+    if staged or head:
+        # The snapshot under review is the index or the head ref, not the
+        # working tree, so a file need not exist on disk to be part of it.
+        return names
     return [n for n in names if (root / n).is_file()]
+
+
+def deleted_files(root: str | Path = ".", base: str | None = None,
+                  head: str | None = None, staged: bool = False) -> list[str]:
+    """Files the change deletes, relative to root. There is nothing to scan, but a
+    deletion still routes: deleting a migration or an auth module is a change to
+    an undo-cost path. Raises RuntimeError if git fails."""
+    root = Path(root)
+    args = [a if a != "--diff-filter=d" else "--diff-filter=D" for a in _git_diff_args(base, head, staged)]
+    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                          encoding="utf-8", errors="surrogateescape")
+    if proc.returncode != 0:
+        raise RuntimeError(f"git diff failed: {proc.stderr.strip() or proc.stdout.strip()}")
+    return _parse_names(proc.stdout)
+
+
+def snapshot_reader(root: str | Path = ".", head: str | None = None, staged: bool = False):
+    """A function rel -> text for the snapshot under review: the staged index with
+    --staged, the head ref with --head, else the working tree. Reading the
+    snapshot, not the working tree, means unstaged edits cannot leak into a
+    staged review and a PR range is reviewed as committed. Returns None for a
+    file that cannot be read as UTF-8 text."""
+    root = Path(root)
+    spec = None
+    if staged:
+        spec = ":{}"
+    elif head:
+        spec = head + ":{}"
+
+    def read(rel: str) -> str | None:
+        if spec is None:
+            try:
+                return (root / rel).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                return None
+        # git show resolves the path from the repository root unless it starts
+        # with ./, which makes it relative to -C like the diff's --relative paths.
+        proc = subprocess.run(["git", "-C", str(root), "show", spec.format("./" + rel)],
+                              capture_output=True)
+        if proc.returncode != 0:
+            return None
+        try:
+            return proc.stdout.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+
+    read.snapshot = "staged index" if staged else (f"head {head}" if head else "working tree")
+    return read
 
 
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")

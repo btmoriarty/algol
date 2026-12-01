@@ -82,6 +82,21 @@ The reasoning-heavy security judgment (business-logic flaws, missing controls,
 attack-path chaining) is not in the collector. It routes to a model pass, so the
 collector never claims a verdict it cannot derive.
 
+## injectlint
+
+`tools/injectlint.py` flags text in a change that is aimed at a model instead
+of a person (CWE-1427): an instruction to discard earlier instructions, a
+directive to return no findings, a line telling a reviewer or model not to
+report something, an attempt to reassign the model's role or forge a system
+turn, and characters a reader cannot see (zero-width characters, bidirectional
+controls, the Unicode tag block). Invisible characters are shown as code
+points in the evidence. A line carrying `injectlint:ignore` is skipped.
+
+The gate runs it on every readable changed file, whatever the policy's
+collector scope, because injected text can sit in any file a model reads. It is
+not part of the floor: a prompt-injection attempt in a change under AI review is
+something a person should see.
+
 ## The floor
 
 seclint and brevlint are the review floor: cheap, deterministic, deliberately

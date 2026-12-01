@@ -28,6 +28,14 @@ working directory. The guard reads `<root>/.algol/compiled/routing.json` unless
 the guard makes each one relative to the root before matching the policy's
 repo-relative globs, and a path outside the repo never matches.
 
+The guard also reads Bash commands, since an agent can write through the shell
+as easily as through Write. It finds redirection targets, the file arguments of
+tee, rm, mv, truncate, touch and chmod, the destination of cp, files edited in
+place by sed -i or perl -i, dd of=, and git rm, mv, checkout and restore. A
+directory target such as `rm -rf db/` is checked as if a file inside it were
+written. This is best effort: it does not evaluate variables, subshell output,
+or scripts the command runs. Add `Bash` to the PreToolUse matcher to use it.
+
 ## posttooluse: the reporter
 
 After a write, it runs the deterministic collectors the compiled policy scopes

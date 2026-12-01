@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -66,6 +67,80 @@ def guard_decision(tool_name: str, path: str, routing: dict, root: Path | str | 
                     f"recommend {u.get('escalate_to', 'gauntlet')} before this change."
                 ),
             }
+    return {"decision": "allow"}
+
+
+_REDIRECTS = {">", ">>", ">|", "&>", "&>>"}
+_SEPARATORS = {";", "&&", "||", "|", "&", "(", ")"}
+# Commands whose path arguments are all written, moved, or removed.
+_ALL_ARGS = {"tee", "rm", "rmdir", "unlink", "truncate", "touch", "shred", "mv", "chmod", "chown"}
+# Commands whose last path argument is the one written.
+_LAST_ARG = {"cp", "install", "ln", "rsync"}
+
+
+def bash_write_targets(command: str) -> list[str]:
+    """Best-effort list of the paths a shell command writes, moves, or removes:
+    redirection targets, the file arguments of tee, rm, mv, truncate and the
+    like, the destination of cp, files edited in place by sed -i or perl -i,
+    dd of=, and git rm, mv, checkout and restore. An agent can write through
+    Bash as easily as through Write, so the guard has to look here too. It does
+    not evaluate variables, subshell output or scripts the command runs."""
+    try:
+        lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        return []
+    targets: list[str] = []
+    segments: list[list[str]] = [[]]
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in _REDIRECTS and i + 1 < len(tokens):
+            targets.append(tokens[i + 1])
+            i += 2
+            continue
+        if tok in _SEPARATORS:
+            segments.append([])
+        else:
+            segments[-1].append(tok)
+        i += 1
+    for seg in segments:
+        words = [w for w in seg if "=" not in w or w.startswith("of=") or w.startswith("-")]
+        while words and words[0] in ("sudo", "env", "command", "nohup", "time"):
+            words = words[1:]
+        if not words:
+            continue
+        cmd, args = Path(words[0]).name, words[1:]
+        paths = [a for a in args if not a.startswith("-")]
+        if cmd in _ALL_ARGS:
+            targets += paths
+        elif cmd in _LAST_ARG and paths:
+            targets.append(paths[-1])
+        elif cmd in ("sed", "perl") and any(a.startswith("-i") or a.startswith("-pi") for a in args):
+            targets += paths[1:]  # the first non-option argument is the script
+        elif cmd == "dd":
+            targets += [a[3:] for a in args if a.startswith("of=")]
+        elif cmd == "git" and paths and paths[0] in ("rm", "mv", "checkout", "restore"):
+            targets += [p for p in paths[1:] if p != "--"]
+    return [t for t in targets if t and t not in ("/dev/null", "/dev/stdout", "/dev/stderr")]
+
+
+def bash_guard_decision(command: str, routing: dict, root: Path | str | None = None) -> dict:
+    """The guard decision for a Bash command: the first write target in an
+    undo-cost path warns, as a Write to that path would. A directory target
+    (rm -rf db/) is checked as if a file inside it were written."""
+    base = Path(root) if root is not None else project_root()
+    for target in bash_write_targets(command):
+        candidates = [target]
+        full = Path(target) if Path(target).is_absolute() else base / target
+        if target.endswith("/") or full.is_dir():
+            candidates.append(target.rstrip("/") + "/_")
+        for c in candidates:
+            d = guard_decision("Write", c, routing, base)
+            if d["decision"] == "warn":
+                d["reason"] = f"a shell command writes {target}: " + d["reason"].replace(c, target)
+                return d
     return {"decision": "allow"}
 
 
@@ -164,7 +239,11 @@ def _cmd_pretooluse(payload: dict) -> int:
         sys.stderr.write(f"algol guard: no compiled routing at {routing_path(root)}; guard is off "
                          "(run compile_policy.py, or set ALGOL_ROUTING)\n")
         routing = {"undo_cost": []}
-    decision = guard_decision(payload.get("tool_name", ""), _file_path_from_payload(payload), routing, root)
+    tool = payload.get("tool_name", "")
+    if tool == "Bash":
+        decision = bash_guard_decision(str(payload.get("tool_input", {}).get("command", "")), routing, root)
+    else:
+        decision = guard_decision(tool, _file_path_from_payload(payload), routing, root)
     out = pretooluse_output(decision, block=os.environ.get("ALGOL_GUARD_BLOCK") == "1")
     if out is not None:
         print(json.dumps(out))

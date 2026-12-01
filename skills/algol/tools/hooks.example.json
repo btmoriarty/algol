@@ -1,9 +1,9 @@
 {
-  "_comment": "Example Claude Code hooks wiring for Algol. Both hooks are non-modifying: the guard advises before a write, the reporter lints after one. Output follows the current hook contract: advice reaches Claude as hookSpecificOutput.additionalContext, and ALGOL_GUARD_BLOCK=1 turns the guard's advice into a deny. Replace /path/to/algol with your Algol clone. The hooks read .algol/compiled/ under $CLAUDE_PROJECT_DIR; set ALGOL_ROUTING to point the guard elsewhere.",
+  "_comment": "Example Claude Code hooks wiring for Algol. Both hooks are non-modifying. The guard also reads Bash commands for writes (redirections, tee, rm, mv, cp, sed -i and the like), best effort: the guard advises before a write, the reporter lints after one. Output follows the current hook contract: advice reaches Claude as hookSpecificOutput.additionalContext, and ALGOL_GUARD_BLOCK=1 turns the guard's advice into a deny. Replace /path/to/algol with your Algol clone. The hooks read .algol/compiled/ under $CLAUDE_PROJECT_DIR; set ALGOL_ROUTING to point the guard elsewhere.",
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
         "hooks": [
           {
             "type": "command",

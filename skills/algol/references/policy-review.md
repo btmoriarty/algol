@@ -49,6 +49,22 @@ policy-review checks only against the notes on its standard in the policy. The
 starter ships five example standards to edit; with no notes, it has nothing to
 check against and returns no findings.
 
+## Untrusted input, untrusted output
+
+The change is input to a model, so it is fenced between `UNTRUSTED CHANGE`
+markers that carry a random token generated for each prompt. Text inside the
+change cannot close the fence because its author does not know the token, and
+the prompt tells the model that nothing inside the markers is an instruction.
+Text in the change that tries to steer a reviewer is reported with axis
+`injection`, the one finding allowed outside the declared standards.
+
+The model's answer is untrusted too. When the gate folds a policy-review
+answer in, a finding is recorded only if its evidence is really in the file: a
+`file:line` anchor naming its own file and an existing line, or a quote found,
+ignoring whitespace, within three lines of the cited line. A finding that quotes
+text the file does not contain is set aside with a count and stays in the raw
+answer.
+
 ## Output schema (finding-set)
 
 A single JSON object with a `findings` list. Each finding: `file`, `line`,
