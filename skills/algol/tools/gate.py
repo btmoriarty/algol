@@ -72,6 +72,7 @@ import policy_review  # noqa: E402
 import code_review_adapter  # noqa: E402
 import injectlint  # noqa: E402
 import removelint  # noqa: E402
+import engagement  # noqa: E402
 import compile_policy  # noqa: E402
 import signatures  # noqa: E402
 
@@ -454,9 +455,7 @@ def extract_json(text: str) -> object:
         return json.loads(s[start:end + 1])
 
 
-def _run_path(root: Path, name: str) -> Path:
-    """A new, unique path under .algol/runs/: a microsecond stamp plus a random
-    suffix, so two runs never share a file."""
+def _runs_dir(root: Path) -> Path:
     runs = root / ".algol" / "runs"
     runs.mkdir(parents=True, exist_ok=True)
     ignore = runs / ".gitignore"
@@ -464,6 +463,28 @@ def _run_path(root: Path, name: str) -> Path:
         # The directory ignores itself, so run output never enters a change by
         # accident, and a run file that does appear in one was committed on purpose.
         ignore.write_text("*\n", encoding="utf-8")
+    return runs
+
+
+def _note_shown(root: Path, record: Record, ids: list[str]) -> None:
+    """Log when each finding needing a decision was shown, so engagement.py can
+    tell how long after seeing a finding someone decided it."""
+    if not ids:
+        return
+    by_id = record.by_id()
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with open(_runs_dir(root) / "shown.jsonl", "a", encoding="utf-8") as fh:
+        for fid in ids:
+            f = by_id.get(fid)
+            if f is not None:
+                fh.write(json.dumps({"at": at, "finding": fid, "file": f.file, "line": f.line,
+                                     "claim": f.claim}) + "\n")
+
+
+def _run_path(root: Path, name: str) -> Path:
+    """A new, unique path under .algol/runs/: a microsecond stamp plus a random
+    suffix, so two runs never share a file."""
+    runs = _runs_dir(root)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     return runs / f"{name}-{stamp}-{secrets.token_hex(3)}.txt"
 
@@ -921,6 +942,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--require-signed-decisions", action="store_true",
                         help="with --enforce, count a decision only if the commit that logged it in "
                              "events.jsonl is signed by a key in .algol/allowed_signers")
+    parser.add_argument("--engagement", action="store_true",
+                        help="raise a finding for each governance, secret or injection decision made in a burst "
+                             "or within seconds of being shown, for a second person to confirm")
     parser.add_argument("--no-canary", action="store_true",
                         help="do not plant the canary that every policy-review answer must report")
     parser.add_argument("--model-env", action="append", default=[], metavar="NAME",
@@ -1166,6 +1190,13 @@ def main(argv: list[str] | None = None) -> int:
         head_text = _git_show(root, args.head, rel_record) if args.head else local_text
         proposals, removals = record_changes(Record.from_json(fork_text) if fork_text else None,
                                              Record.from_json(head_text) if head_text else None)
+    if args.engagement:
+        standing = trusted_text if args.policy_ref is not None else local_text
+        if standing:
+            algol_rows += engagement.flag_rows(
+                engagement.load_jsonl(record_path.parent / "events.jsonl"),
+                engagement.load_jsonl(record_path.parent / "runs" / "shown.jsonl"),
+                Record.from_json(standing))
     # Algol's own checks on itself: changes to review governance, decisions that
     # bypassed the decision log, and compiled artifacts that drifted from policy.
     algol_rows += governance_rows(changed, deleted, root, read)
@@ -1242,6 +1273,10 @@ def main(argv: list[str] | None = None) -> int:
     ctx = {"tools": str(Path(__file__).resolve().parent),
            "compiled": str(on_disk), "root": str(root)}
     _print_summary(summary, record, out, wrote=not args.dry_run, ctx=ctx, show_floor=args.show_floor)
+    if not args.dry_run and not summary.get("low_risk"):
+        _note_shown(root, record, sorted(set(summary.get("new_signal", [])) | set(summary.get("still_open", []))
+                                         | set(summary.get("changed_since_decision", []))
+                                         | set(summary.get("open_in_change", []))))
 
     unsigned: list[str] = []
     if args.require_signed_decisions and args.policy_ref is None:
