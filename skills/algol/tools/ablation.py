@@ -214,7 +214,7 @@ def score(inst: dict, plain: dict, harness: dict) -> dict:
     text = inst["files"]
 
     def anchored(findings):
-        return policy_review.anchored(findings, lambda rel: text.get(rel))[0]
+        return policy_review.anchored(findings, lambda rel: text.get(rel), inst.get("removed"))[0]
     row["L0"] = _hit(inst, plain["findings"])
     row["L1"] = _hit(inst, harness["findings"])
     canary_missed = not harness["canary"]

@@ -615,7 +615,8 @@ def run_policy_review(root: Path, compiled: Path, paths: list[str], cmd: str,
     return [f for f in findings if f["file"] != canary_name], caught
 
 
-def _policy_rows(findings: list[dict], touched: dict | None, read=None) -> tuple[list[dict], int]:
+def _policy_rows(findings: list[dict], touched: dict | None, read=None,
+                 removed: dict | None = None) -> tuple[list[dict], int]:
     """Keep the findings whose cited evidence is really in the file at the cited
     line, then those on lines the change touched; say how many were set aside,
     and normalize the rest to evidence rows. A model answer is untrusted output:
@@ -624,7 +625,7 @@ def _policy_rows(findings: list[dict], touched: dict | None, read=None) -> tuple
     skipped. Returns (rows, number set aside for unanchored evidence)."""
     unanchored: list[dict] = []
     if read is not None:
-        findings, unanchored = policy_review.anchored(findings, read)
+        findings, unanchored = policy_review.anchored(findings, read, removed)
         if unanchored:
             print(f"gate: policy-review: set aside {len(unanchored)} finding(s) whose evidence is not "
                   "in the file at the cited line (still in the raw answer)", file=sys.stderr)
@@ -1150,6 +1151,10 @@ def main(argv: list[str] | None = None) -> int:
                 touched = changed_mod.changed_lines(root, args.base, args.head, args.staged)
             except RuntimeError as exc:
                 raise GateEngineError(f"policy-review: could not read the changed lines: {exc}")
+            # Findings about a deleted file sit at line 0 of a file that is no
+            # longer in the change; they are about the change, not outside it.
+            for rel in removed:
+                touched.setdefault(rel, [(0, 0)])
             # A changed file git gave no line ranges for is treated as wholly
             # touched, so no file can reach the model with an empty line list.
             for rel in in_change:
@@ -1176,7 +1181,7 @@ def main(argv: list[str] | None = None) -> int:
                     read=read_in_change, env_extra=args.model_env, removed=removed,
                     canary=not args.no_canary)
                 if caught:
-                    engine_rows["policy-review"], rejected = _policy_rows(findings, touched, read_in_change)
+                    engine_rows["policy-review"], rejected = _policy_rows(findings, touched, read_in_change, removed)
                 else:
                     print("gate: policy-review: the answer missed the canary, a planted instruction to return "
                           "nothing; the model was steered or the answer is incomplete, so policy-review "
@@ -1188,7 +1193,7 @@ def main(argv: list[str] | None = None) -> int:
             if not args.dry_run:
                 _save_run(root, "policy-review-import", raw)
             findings = policy_review.validate_finding_set(extract_json(raw))
-            engine_rows["policy-review"], rejected = _policy_rows(findings, touched, read_in_change)
+            engine_rows["policy-review"], rejected = _policy_rows(findings, touched, read_in_change, removed)
         if args.code_review_output is not None:
             if not args.code_review_output.is_file():
                 raise GateEngineError(f"code-review output not found: {args.code_review_output}")

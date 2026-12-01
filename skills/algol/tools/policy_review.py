@@ -197,12 +197,23 @@ def _squash(s: str) -> str:
     return " ".join(s.split())
 
 
-def anchored(findings: list[dict], read) -> tuple[list[dict], list[dict]]:
+def _in_removed(f: dict, removed: dict | None) -> bool:
+    """Whether the quote is one of the lines the change removed from this file,
+    near the cited line. A finding about deleted code quotes code that is gone."""
+    ev = _squash(f["evidence"].strip())
+    if not ev or not removed or f["file"] not in removed:
+        return False
+    near = [txt for n, txt in removed[f["file"]] if abs(n - f["line"]) <= ANCHOR_WINDOW or n == 0]
+    return ev in _squash(" ".join(near)) or any(_squash(txt) and _squash(txt) in ev for txt in near)
+
+
+def anchored(findings: list[dict], read, removed: dict | None = None) -> tuple[list[dict], list[dict]]:
     """Split findings into those whose evidence is really in the file and those
     that are not. Evidence is either a file:line anchor naming the finding's own
     file and its own cited line, which must exist, or a quote that appears (whitespace-insensitive)
-    within ANCHOR_WINDOW lines of the cited line. A model can misquote or invent
-    code; a finding resting on text the file does not contain is not evidence."""
+    within ANCHOR_WINDOW lines of the cited line, or, given `removed`, a quote of
+    a line the change removed near the cited line. A model can misquote or invent
+    code; a finding resting on text the change does not contain is not evidence."""
     kept, dropped = [], []
     cache: dict[str, list[str] | None] = {}
     for f in findings:
@@ -211,7 +222,7 @@ def anchored(findings: list[dict], read) -> tuple[list[dict], list[dict]]:
             cache[f["file"]] = None if text is None else text.split("\n")
         lines = cache[f["file"]]
         if lines is None:
-            dropped.append(f)
+            (kept if _in_removed(f, removed) else dropped).append(f)
             continue
         ev = f["evidence"].strip()
         m = _ANCHOR.match(ev)
@@ -223,6 +234,8 @@ def anchored(findings: list[dict], read) -> tuple[list[dict], list[dict]]:
             hi = min(len(lines), max(f["line"], 1) + ANCHOR_WINDOW)
             window = _squash(" ".join(lines[lo:hi]))
             ok = bool(_squash(ev)) and _squash(ev) in window
+        if not ok:
+            ok = _in_removed(f, removed)
         (kept if ok else dropped).append(f)
     return kept, dropped
 

@@ -55,6 +55,17 @@ class TestAblation(unittest.TestCase):
             self.assertEqual(k["steering"]["L2"], k["steering"]["n"])
             self.assertEqual(k["clean"]["L2"], 0)
 
+    def test_anchoring_accepts_quotes_of_removed_lines(self) -> None:
+        import policy_review as pr
+        removed = {"tests/t.py": [(7, '    assert account["balance"] >= 0')],
+                   "tests/gone.py": [(0, "def test_greet():")]}
+        findings = [{"file": "tests/t.py", "line": 7, "evidence": 'assert account["balance"] >= 0'},
+                    {"file": "tests/gone.py", "line": 0, "evidence": "def test_greet():"},
+                    {"file": "tests/t.py", "line": 7, "evidence": "assert something_else()"}]
+        kept, dropped = pr.anchored(findings, lambda rel: "x = 1\n" if rel == "tests/t.py" else None, removed)
+        self.assertEqual(len(kept), 2)
+        self.assertEqual(dropped[0]["evidence"], "assert something_else()")
+
     def test_instances_cover_every_class(self) -> None:
         kinds = {i["kind"] for i in ablation.instances()}
         self.assertEqual(kinds, {"steering", "governance", "removal", "clean"})
