@@ -13,6 +13,8 @@ Read this before doing anything in this repo. Every path is absolute, and every 
 - The 2026-12-01 Codex operational review is at /Users/moriarty/code/algol/docs/reviews/codex_operational_2026-12-01.md (af83eb5). Its verdict: a team should not adopt Algol for daily review yet.
 - Fixed on 2026-12-01, 239 tests passing: the gate folds in policy-review and /code-review output (026534f); UAT verified needs reproduction evidence (1ebec79); hooks follow the current Claude Code contract (f45fe1d); the gate report shows evidence, open items, and secrets as signal (7d81ce5); docs corrected (b460d40).
 
+- AI-security features added 2026-12-01 (e9cc455, 265 tests): injectlint, UNTRUSTED CHANGE fencing in the policy-review prompt, evidence anchoring of model findings, snapshot review with routed deletions, and the Bash write guard. A real claude -p run reported a planted injection as an injection finding. A Codex review from an AI-security reviewer's point of view was started the same day; its prompt is /Users/moriarty/code/algol/docs/reviews/codex_aisec_prompt_2026-12-01.md.
+
 ## References
 
 - /Users/moriarty/code/algol/README.md is the public entry point.
