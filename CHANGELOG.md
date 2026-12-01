@@ -35,6 +35,19 @@ AI-security features (2026-12-01). Each was checked against a real `claude -p` r
 - The write guard reads Bash commands for writes to undo-cost paths (redirections, tee, rm, mv, cp, sed -i, dd of=, git rm/mv/checkout/restore), best effort.
 - 20 new tests. 265 tests total.
 
+Fixes from the Codex AI-security review (docs/reviews/codex_aisec_2026-12-01.md).
+
+- Proof and anchors: UAT `verified` needs real string evidence (null no longer counts); a `file:line` anchor must name the finding's own line; `verify.py` merges only its target.
+- Git: renames route the old path; the patch parser unquotes C-quoted names and reads headers only before a hunk.
+- injectlint: the ignore marker never hides invisible characters and leaves an `injectlint/suppressed` trace.
+- Untrusted model output: file names must be relative paths inside the change, boolean line and confidence are rejected, answers are capped at 2 MB and 500 findings, long fields are cut, and the report replaces terminal control characters.
+- Runs: model answers stream to a unique file under `.algol/runs/`; imported answers are archived too; nothing overwrites.
+- Report: the low-risk shortcut no longer hides open findings or skipped files; `/code-review` and `ultra` are tracked as separate engines.
+- `gate --enforce` exits 3 while review work is undone, with `--waive ENGINE` for an engine accepted as not run.
+- Self-checks: changes to the policy, compiled rules, or Claude Code hook settings are governance findings the policy cannot switch off; the gate routes from a fresh compile of `policy.toml` and flags compiled drift; decisions with no `events.jsonl` entry are flagged.
+- README: new section, "Trust boundary".
+- 24 new tests. 289 tests total.
+
 ## Unreleased (2026-11-10)
 
 Fixes from a code review. 210 tests total.

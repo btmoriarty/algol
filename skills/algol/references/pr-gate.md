@@ -29,6 +29,21 @@ snapshot. Deleted files are routed but not scanned, so deleting a migration or
 an auth module still escalates on undo-cost. A changed file that cannot be read
 as text is listed as skipped instead of dropping out silently.
 
+### Enforcement and self-checks
+
+`--enforce` makes the gate exit 3 unless every recommended engine ran through
+the gate (or was waived with `--waive ENGINE`, which is printed), every changed
+file was read, no model finding was rejected for evidence that is not in the
+file, and every signal finding has a decision. Without `--enforce` the gate is
+advisory and exits 0.
+
+Three checks run on Algol itself every time. A change to `.algol/policy.toml`,
+`.algol/compiled/`, or `.claude/settings.json` produces an
+`algol/governance-change` finding that the policy cannot switch off. The gate
+compiles `policy.toml` afresh and routes from that compile; compiled artifacts
+that differ produce `algol/compiled-out-of-sync`. A decision in the record
+with no matching entry in `events.jsonl` produces `algol/unlogged-decision`.
+
 ## gate.py
 
 Given a change and the compiled policy, the gate does only what Algol is allowed

@@ -90,7 +90,10 @@ directive to return no findings, a line telling a reviewer or model not to
 report something, an attempt to reassign the model's role or forge a system
 turn, and characters a reader cannot see (zero-width characters, bidirectional
 controls, the Unicode tag block). Invisible characters are shown as code
-points in the evidence. A line carrying `injectlint:ignore` is skipped.
+points in the evidence. A line carrying `injectlint:ignore` skips the pattern
+rules, but the marker is written by whoever wrote the line, so it never hides
+invisible characters and it leaves a low-confidence `injectlint/suppressed`
+finding wherever it hid a match.
 
 The gate runs it on every readable changed file, whatever the policy's
 collector scope, because injected text can sit in any file a model reads. It is

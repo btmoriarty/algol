@@ -76,6 +76,31 @@ collects on changed files only) cannot tell a fixed finding from one it did not
 scan. The rules are in
 [references/reconcile-and-record.md](skills/algol/references/reconcile-and-record.md).
 
+## Trust boundary
+
+Algol runs inside the repository it governs. Against a coding agent that can
+write to that repository, its checks detect and advise; they do not enforce.
+
+- An agent with write access can change Algol's code, the policy, the record,
+  and the decision log. The gate flags changes to the policy, the compiled
+  rules, and Claude Code's hook settings as governance findings, routes from a
+  fresh compile of `policy.toml`, and flags decisions that did not go through
+  `decide.py`. An agent that rewrites Algol itself defeats all of these. To
+  enforce, run the gate from a copy of Algol and a policy the agent cannot
+  write, for example in CI on the merge request.
+- `decide.py --by` records the name it is given. It does not authenticate.
+- The gate reviews the snapshot it is pointed at. It does not check that the
+  reviewed snapshot is what merges; a merge check the agent cannot touch has to
+  compare them.
+- `--run-policy-review` sends the full changed files to the model command you
+  name, with your environment. Choose one whose data handling you accept.
+- injectlint and the fenced prompt make prompt injection harder to miss. They
+  do not stop a model that chooses to follow injected text.
+- The Bash guard is advice. Scripts, interpreters and shell variables get past
+  it; filesystem permissions or a sandbox enforce writes.
+- `--enforce` exits 3 while review work is undone. An imported findings file
+  shows only that someone supplied it, not that the review ran.
+
 ## Data handling
 
 Algol runs against your own repository and the review engines you already use. Its record and policy live in your project as plain files under version control. It sends nothing anywhere on its own. The optional external cross-family adjudication in the deep tier (a gauntlet feature) is manual and operator-gated; Algol does not wire it in v1.

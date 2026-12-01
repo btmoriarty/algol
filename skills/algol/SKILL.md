@@ -37,6 +37,10 @@ When the gate recommends policy-review or `/code-review` in a session, fold the 
 2. `/code-review` or `ultra`: after the review reports its findings, write the same findings (file, line, summary, failure_scenario, category, verdict) as a JSON list to `.algol/runs/code-review-findings.json`, and rerun the gate with `--code-review-output` on that file (add `--code-review-engine ultra` for ultra).
 3. Show the user the gate's summary, not the raw JSON, and let the user record decisions with `decide.py`.
 
+## Enforcement
+
+`gate.py --enforce` exits 3 while review work is undone: an unrun recommended engine, an unreadable file, rejected model evidence, or an undecided signal finding. Changes to the policy, the compiled rules, or Claude Code hook settings are always governance findings. The README's "Trust boundary" section says what this does not protect against.
+
 ## The floor
 
 The tool proposes; a human decides. Algol runs a model engine only when the human passes the flag for it (`--run-policy-review`), and a failed or malformed engine answer stops the gate before it writes. No finding originates in Algol except the deterministic collector rows and the engine output the human asked it to fold in. A heuristic is never upgraded to verified without notice.

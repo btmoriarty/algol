@@ -60,7 +60,7 @@ Text in the change that tries to steer a reviewer is reported with axis
 
 The model's answer is untrusted too. When the gate folds a policy-review
 answer in, a finding is recorded only if its evidence is really in the file: a
-`file:line` anchor naming its own file and an existing line, or a quote found,
+`file:line` anchor naming its own file and its own cited line, or a quote found,
 ignoring whitespace, within three lines of the cited line. A finding that quotes
 text the file does not contain is set aside with a count and stays in the raw
 answer.

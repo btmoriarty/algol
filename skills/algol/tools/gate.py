@@ -49,8 +49,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import atexit
 import secrets
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -68,6 +70,7 @@ import changed as changed_mod  # noqa: E402
 import policy_review  # noqa: E402
 import code_review_adapter  # noqa: E402
 import injectlint  # noqa: E402
+import compile_policy  # noqa: E402
 
 # How long a model command may take before the gate gives up on it.
 _DEFAULT_MODEL_TIMEOUT = 600
@@ -81,6 +84,21 @@ _DEFAULT_MAX_LINE = 100
 # Algol's own directory. Its compiled artifacts and the record change as a side
 # effect of running Algol, so they are never part of the change under review.
 _ALGOL_DIR = ".algol/"
+
+# Files that govern review itself. A change to any of them produces a finding a
+# person must decide, whatever the project's policy says, because an agent that
+# can weaken the policy or its own hooks can weaken every later review. These
+# are built in; the policy cannot switch them off.
+GOVERNANCE_GLOBS = (
+    ".algol/policy.toml",
+    ".algol/compiled/**",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+)
+
+# Exit code when --enforce finds work left undone (1 is an engine error, 2 a
+# usage or setup error).
+ENFORCE_FAILED = 3
 
 
 def _run_collector(name: str, rel: str, text: str):
@@ -424,13 +442,14 @@ def run_policy_review(root: Path, compiled: Path, paths: list[str], cmd: str,
     return findings
 
 
-def _policy_rows(findings: list[dict], touched: dict | None, read=None) -> list[dict]:
+def _policy_rows(findings: list[dict], touched: dict | None, read=None) -> tuple[list[dict], int]:
     """Keep the findings whose cited evidence is really in the file at the cited
     line, then those on lines the change touched; say how many were set aside,
     and normalize the rest to evidence rows. A model answer is untrusted output:
     a finding that quotes text the file does not contain is not recorded.
     Without line information (an explicit --changed list), the line filter is
-    skipped."""
+    skipped. Returns (rows, number set aside for unanchored evidence)."""
+    unanchored: list[dict] = []
     if read is not None:
         findings, unanchored = policy_review.anchored(findings, read)
         if unanchored:
@@ -441,7 +460,97 @@ def _policy_rows(findings: list[dict], touched: dict | None, read=None) -> list[
         if dropped:
             print(f"gate: policy-review: set aside {len(dropped)} finding(s) on lines the change "
                   "did not touch (still in the raw answer)", file=sys.stderr)
-    return [r.to_dict() for r in policy_review.normalize(findings)]
+    return [r.to_dict() for r in policy_review.normalize(findings)], len(unanchored)
+
+
+def governance_rows(paths, deleted, root: Path) -> list[dict]:
+    """A finding for each changed or deleted file that governs review itself."""
+    rows = []
+    for p, how in [(p, "changed") for p in paths] + [(p, "deleted") for p in deleted]:
+        rel = repo_relative(p, root)
+        if rel is None or not any(matches(g, rel) for g in GOVERNANCE_GLOBS):
+            continue
+        rows.append({"rule_id": "algol/governance-change", "file": rel, "line": 0, "col": 1,
+                     "standard": "governance", "confidence": 1.0, "evidence": f"{rel} {how}",
+                     "message": (f"this change {how} a file that governs review itself; a person must "
+                                 "approve it, since a weaker policy or hook weakens every later review")})
+    return rows
+
+
+def decision_log_rows(base: Record | None, events_path: Path) -> list[dict]:
+    """A finding for each decision in the record that has no matching entry in
+    the decision log. decide.py writes both; a decision with no log entry was
+    written some other way, by hand or by an agent editing the record."""
+    if base is None:
+        return []
+    logged: set[tuple[str, str]] = set()
+    if events_path.is_file():
+        for line in events_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(ev, dict) and isinstance(ev.get("finding"), str):
+                logged.add((ev["finding"], str(ev.get("state", ""))))
+    rows = []
+    for f in base.findings:
+        if f.disposition is None:
+            continue
+        state = f.disposition.state
+        if any(state == s and (fid == f.id or (len(fid) >= 6 and f.id.startswith(fid))) for fid, s in logged):
+            continue
+        rows.append({"rule_id": "algol/unlogged-decision", "file": f.file, "line": f.line, "col": 1,
+                     "standard": "governance", "confidence": 1.0, "evidence": f"{f.id} {state}",
+                     "message": ("a decision in the record has no matching entry in events.jsonl; it "
+                                 "was not recorded through decide.py, so check who made it")})
+    return rows
+
+
+def fresh_compile(compiled: Path) -> tuple[Path | None, list[str]]:
+    """Compile .algol/policy.toml into a temporary directory and compare it with
+    the compiled artifacts on disk. Returns (fresh_dir, drifted names). The gate
+    routes from the fresh compile, so a hand-edited or stale routing.json cannot
+    quietly weaken review. Returns (None, []) when there is no policy.toml next to
+    the compiled directory."""
+    policy = compiled.parent / "policy.toml"
+    if not policy.is_file():
+        return None, []
+    tmp = Path(tempfile.mkdtemp(prefix="algol-compiled-"))
+    atexit.register(shutil.rmtree, tmp, True)
+    try:
+        written = compile_policy.compile_policy(policy, tmp)
+    except compile_policy.PolicyError as exc:
+        raise GateEngineError(f"policy does not compile: {exc}")
+    drift = [p.name for p in written
+             if not (compiled / p.name).is_file() or (compiled / p.name).read_bytes() != p.read_bytes()]
+    return tmp, drift
+
+
+def enforcement_failures(summary: dict, waived: set[str], rejected: int) -> list[str]:
+    """What --enforce refuses to call done: a recommended engine that did not run
+    through the gate and was not waived, a file that could not be read, a model
+    answer whose evidence was rejected, and a signal finding with no decision."""
+    out = []
+    ran = summary.get("engines_run", {})
+    for r in summary["recommendations"]:
+        eng = r["engine"]
+        if eng in ("skip", "seclint", "brevlint"):
+            continue
+        key = {"/code-review": "code-review"}.get(eng, eng)
+        if key in ran:
+            continue
+        if eng in waived:
+            continue
+        out.append(f"{eng} was recommended for {', '.join(r['paths']) or 'the change'} and did not run "
+                   f"through the gate (run it, or pass --waive {eng})")
+    if summary.get("skipped"):
+        out.append(f"{len(summary['skipped'])} changed file(s) could not be read and were not reviewed")
+    if rejected:
+        out.append(f"{rejected} model finding(s) cited evidence that is not in the file")
+    undecided = len(summary.get("new_signal", [])) + len(summary.get("still_open", []))
+    if undecided:
+        out.append(f"{undecided} finding(s) need a decision (decide.py set <id> ...)")
+    return out
 
 
 def _policy_review_paths(routing: dict, changed: list[str]) -> list[str]:
@@ -480,10 +589,26 @@ def main(argv: list[str] | None = None) -> int:
                         help=f"seconds to wait for --run-policy-review (default {_DEFAULT_MODEL_TIMEOUT})")
     parser.add_argument("--code-review-output", type=Path, default=None, metavar="FILE",
                         help="ingest the findings a /code-review or ultra run reported (JSON)")
+    parser.add_argument("--enforce", action="store_true",
+                        help=f"exit {ENFORCE_FAILED} unless every recommended engine ran, every file was read, "
+                             "no model evidence was rejected, and every signal finding has a decision")
+    parser.add_argument("--waive", action="append", default=[], metavar="ENGINE",
+                        help="with --enforce, accept that ENGINE did not run this time (repeatable; printed)")
     parser.add_argument("--code-review-engine", choices=code_review_adapter.ENGINES, default="code-review",
                         help="which engine produced --code-review-output (default: code-review)")
     args = parser.parse_args(argv)
 
+    try:
+        fresh, drift = fresh_compile(args.compiled)
+    except GateEngineError as exc:
+        print(f"gate: {exc}", file=sys.stderr)
+        return 2
+    if drift:
+        print(f"gate: compiled artifacts differ from policy.toml ({', '.join(drift)}); "
+              "routing from a fresh compile of policy.toml instead", file=sys.stderr)
+    on_disk = args.compiled
+    if fresh is not None:
+        args.compiled = fresh
     routing_path = args.compiled / "routing.json"
     scanner_path = args.compiled / "scanner-rules.json"
     for p in (routing_path, scanner_path):
@@ -493,7 +618,7 @@ def main(argv: list[str] | None = None) -> int:
     routing = json.loads(routing_path.read_text(encoding="utf-8"))
     scanner = json.loads(scanner_path.read_text(encoding="utf-8"))
 
-    root = args.root if args.root is not None else args.compiled.resolve().parent.parent
+    root = args.root if args.root is not None else on_disk.resolve().parent.parent
     # The record lives with the project, not wherever the gate was run from, so
     # running from a subdirectory never starts a fresh record and loses decisions.
     record_path = args.record if args.record is not None else root / ".algol" / "record.json"
@@ -543,6 +668,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Engines the gate was asked to fold in. Any failure stops before the write.
     engine_rows: dict[str, list[dict]] = {}
+    rejected = 0
     try:
         # With a git change, policy-review is told which lines changed and its
         # findings are held to them; an explicit file list has no line ranges.
@@ -565,7 +691,7 @@ def main(argv: list[str] | None = None) -> int:
                     save=not args.dry_run,
                     touched={p: touched.get(p, []) for p in paths} if touched is not None else None,
                     read=read)
-                engine_rows["policy-review"] = _policy_rows(findings, touched, read_in_change)
+                engine_rows["policy-review"], rejected = _policy_rows(findings, touched, read_in_change)
         elif args.policy_review_output is not None:
             if not args.policy_review_output.is_file():
                 raise GateEngineError(f"policy-review output not found: {args.policy_review_output}")
@@ -573,7 +699,7 @@ def main(argv: list[str] | None = None) -> int:
             if not args.dry_run:
                 _save_run(root, "policy-review-import", raw)
             findings = policy_review.validate_finding_set(extract_json(raw))
-            engine_rows["policy-review"] = _policy_rows(findings, touched, read_in_change)
+            engine_rows["policy-review"], rejected = _policy_rows(findings, touched, read_in_change)
         if args.code_review_output is not None:
             if not args.code_review_output.is_file():
                 raise GateEngineError(f"code-review output not found: {args.code_review_output}")
@@ -590,6 +716,16 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     base = Record.from_json(record_path.read_text(encoding="utf-8")) if record_path.is_file() else None
+    # Algol's own checks on itself: changes to review governance, decisions that
+    # bypassed the decision log, and compiled artifacts that drifted from policy.
+    algol_rows = governance_rows(changed, deleted, root)
+    algol_rows += decision_log_rows(base, record_path.parent / "events.jsonl")
+    algol_rows += [{"rule_id": "algol/compiled-out-of-sync", "file": f".algol/compiled/{name}", "line": 0,
+                    "col": 1, "standard": "governance", "confidence": 1.0, "evidence": name,
+                    "message": "this compiled artifact does not match a fresh compile of policy.toml"}
+                   for name in drift]
+    if algol_rows:
+        engine_rows["algol"] = algol_rows
     record, summary = run_gate(root, routing, scanner, changed, base, engine_rows,
                                read=read, deleted=deleted)
 
@@ -598,8 +734,18 @@ def main(argv: list[str] | None = None) -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(record.to_json(), encoding="utf-8")
     ctx = {"tools": str(Path(__file__).resolve().parent),
-           "compiled": str(args.compiled), "root": str(root)}
+           "compiled": str(on_disk), "root": str(root)}
     _print_summary(summary, record, out, wrote=not args.dry_run, ctx=ctx, show_floor=args.show_floor)
+    if args.enforce:
+        waived = set(args.waive)
+        for w in sorted(waived):
+            print(f"gate: enforce: {w} waived by the operator for this run", file=sys.stderr)
+        failures = enforcement_failures(summary, waived, rejected)
+        if failures:
+            for msg in failures:
+                print(f"gate: enforce: FAIL: {msg}", file=sys.stderr)
+            return ENFORCE_FAILED
+        print("gate: enforce: pass", file=sys.stderr)
     return 0
 
 
