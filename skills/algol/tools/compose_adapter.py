@@ -62,7 +62,8 @@ def parse_uat(result: dict) -> list[tuple[Key, Observation]]:
     ceiling = {"FAIL": "verified", "INCONCLUSIVE": "hypothesis"}.get(verdict, "heuristic")
     for f in findings:
         cap = ceiling
-        if cap == "verified" and not str(f.get("evidence", "")).strip():
+        ev = f.get("evidence")
+        if cap == "verified" and not (isinstance(ev, str) and ev.strip()):
             cap = "heuristic"  # verified means the evidence to reproduce it was kept
         tier = f.get("tier")
         if tier not in TIER_RANK or TIER_RANK[tier] > TIER_RANK[cap]:

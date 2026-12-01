@@ -121,6 +121,13 @@ def apply_result(base: Record, fid: str, engine: str, output: dict) -> tuple[Rec
         raise VerifyError(f"unknown engine: {engine}")
 
     addressed = any(k == key for k, _ in obs)
+    # A targeted verification touches only its target. Anything else in the
+    # answer is not what was asked for, so it is not merged into the record.
+    others = [o for o in obs if o[0] != key]
+    if others:
+        print(f"verify: ignored {len(others)} observation(s) the verifier returned for other "
+              "findings; a targeted verification only updates its target", file=sys.stderr)
+    obs = [o for o in obs if o[0] == key]
     record = rc.reconcile([obs], base=base, deep_tier=deep)
     after = record.by_id()[fid].status
     return record, before, after, addressed

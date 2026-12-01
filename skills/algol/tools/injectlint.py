@@ -74,18 +74,33 @@ def _shown(rule: dict, matched: str) -> str:
 
 
 def lint_text(path: str, text: str) -> list[EvidenceRow]:
+    """Scan text line by line. The ignore marker is written by whoever wrote the
+    line, so it cannot be trusted to hide an attack: it never suppresses the
+    invisible-character rule, and a line it does suppress still produces one
+    low-confidence `injectlint/suppressed` row, so a person sees that something
+    opted out."""
     rows: list[EvidenceRow] = []
     for i, line in enumerate(text.split("\n"), start=1):
-        if IGNORE_MARKER in line:
-            continue
+        ignored = IGNORE_MARKER in line
+        hidden = 0
         for rule, rx in _COMPILED:
             m = rx.search(line)
             if not m:
+                continue
+            if ignored and not rule.get("show_codepoints"):
+                hidden += 1
                 continue
             rows.append(EvidenceRow(
                 rule_id=rule["id"], file=path, line=i, col=m.start() + 1, standard=STANDARD,
                 confidence=float(rule["confidence"]), evidence=_shown(rule, m.group(0)),
                 message=f"{rule['message']} (CWE-1427)",
+            ))
+        if hidden:
+            rows.append(EvidenceRow(
+                rule_id="injectlint/suppressed", file=path, line=i, col=line.find(IGNORE_MARKER) + 1,
+                standard=STANDARD, confidence=0.3, evidence=IGNORE_MARKER,
+                message=(f"{IGNORE_MARKER} hides {hidden} injection match(es) on this line; "
+                         "confirm the line quotes the pattern on purpose"),
             ))
     return rows
 

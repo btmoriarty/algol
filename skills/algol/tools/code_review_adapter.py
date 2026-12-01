@@ -41,6 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from evidence import EvidenceRow, rows_to_json  # noqa: E402
+from policy_review import MAX_FIELD_CHARS, MAX_FINDINGS, safe_relpath  # noqa: E402
 
 ENGINES = ("code-review", "ultra")
 
@@ -63,6 +64,8 @@ def validate(obj: object) -> list[dict]:
     findings = obj.get("findings") if isinstance(obj, dict) else obj
     if not isinstance(findings, list):
         raise CodeReviewInputError("input must be a list of findings or an object with a 'findings' list")
+    if len(findings) > MAX_FINDINGS:
+        raise CodeReviewInputError(f"input has {len(findings)} findings, over the limit of {MAX_FINDINGS}")
     for i, f in enumerate(findings):
         where = f"findings[{i}]"
         if not isinstance(f, dict):
@@ -70,6 +73,8 @@ def validate(obj: object) -> list[dict]:
         for key in ("file", "summary"):
             if not isinstance(f.get(key), str) or not f[key].strip():
                 raise CodeReviewInputError(f"{where}.{key}: required non-empty string")
+        if not safe_relpath(f["file"]):
+            raise CodeReviewInputError(f"{where}.file: must be a relative path inside the repository")
         line = f.get("line", 1)
         if isinstance(line, bool) or not isinstance(line, int) or line < 0:
             raise CodeReviewInputError(f"{where}.line: must be a non-negative integer")
@@ -98,8 +103,8 @@ def normalize(findings: list[dict], engine: str = "code-review") -> list[Evidenc
                 line=line,
                 standard=category,
                 confidence=_VERDICT_CONFIDENCE.get(f.get("verdict"), _DEFAULT_CONFIDENCE),
-                evidence=evidence,
-                message=f["summary"].strip(),
+                evidence=evidence[:MAX_FIELD_CHARS],
+                message=f["summary"].strip()[:MAX_FIELD_CHARS],
             )
         )
     return rows

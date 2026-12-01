@@ -40,7 +40,9 @@ def _git_diff_args(base: str | None, head: str | None, staged: bool) -> list[str
     # deletions; --name-only is all we need. -z prints each path verbatim and
     # NUL-terminated; without it git C-quotes non-ASCII paths ("caf\303\251.py"),
     # which then fail the is_file() check and drop out of the change silently.
-    args = ["diff", "--name-only", "-z", "--relative", "--diff-filter=d"]
+    # --no-renames reports a rename as a deletion plus an addition, so the old
+    # path routes too: moving a guarded file to an unguarded name still escalates.
+    args = ["diff", "--name-only", "-z", "--relative", "--no-renames", "--diff-filter=d"]
     if staged:
         args.append("--cached")
     elif base and head:
@@ -116,6 +118,31 @@ def snapshot_reader(root: str | Path = ".", head: str | None = None, staged: boo
 
 
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+def unquote_path(name: str) -> str:
+    """Undo git's C-style quoting of a path in a patch header ("a\\tb.py"), which
+    it applies to names with tabs, newlines, quotes or backslashes even when
+    core.quotePath is off. An unquoted name is returned as is."""
+    if len(name) < 2 or not (name.startswith('"') and name.endswith('"')):
+        return name
+    body, out, i = name[1:-1], bytearray(), 0
+    while i < len(body):
+        c = body[i]
+        if c == "\\" and i + 1 < len(body):
+            nxt = body[i + 1]
+            if nxt in _C_ESCAPES:
+                out.append(_C_ESCAPES[nxt])
+                i += 2
+                continue
+            if body[i + 1:i + 4].isdigit() and len(body[i + 1:i + 4]) == 3:
+                out.append(int(body[i + 1:i + 4], 8))
+                i += 4
+                continue
+        out += c.encode("utf-8", "surrogateescape")
+        i += 1
+    return out.decode("utf-8", "surrogateescape")
 
 
 def parse_line_ranges(patch: str) -> dict[str, list[tuple[int, int]]]:
@@ -124,13 +151,21 @@ def parse_line_ranges(patch: str) -> dict[str, list[tuple[int, int]]]:
     next to, so a finding about the deletion can still anchor there."""
     out: dict[str, list[tuple[int, int]]] = {}
     current: str | None = None
+    in_header = False
     for line in patch.splitlines():
-        if line.startswith("+++ "):
-            name = line[4:]
+        if line.startswith("diff --git "):
+            in_header, current = True, None
+            continue
+        # A file header only appears between "diff --git" and the first hunk;
+        # an added line that happens to read "++ x" shows up as "+++ x" later.
+        if in_header and line.startswith("+++ "):
+            name = unquote_path(line[4:])
             current = None if name == "/dev/null" else name
             if current is not None:
                 out.setdefault(current, [])
             continue
+        if line.startswith("@@"):
+            in_header = False
         m = _HUNK.match(line)
         if m and current is not None:
             start = int(m.group(1))
@@ -145,7 +180,7 @@ def changed_lines(root: str | Path = ".", base: str | None = None, head: str | N
     """The new-side line ranges the change touched, per file relative to root.
     Raises RuntimeError if git fails."""
     root = Path(root)
-    args = ["diff", "-U0", "--no-prefix", "--no-color", "--relative", "--diff-filter=d"]
+    args = ["diff", "-U0", "--no-prefix", "--no-color", "--relative", "--no-renames", "--diff-filter=d"]
     if staged:
         args.append("--cached")
     elif base and head:

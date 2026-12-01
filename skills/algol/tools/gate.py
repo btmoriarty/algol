@@ -48,9 +48,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import secrets
 import shlex
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -68,6 +71,9 @@ import injectlint  # noqa: E402
 
 # How long a model command may take before the gate gives up on it.
 _DEFAULT_MODEL_TIMEOUT = 600
+# The largest model answer or imported findings file the gate will read. A
+# model's output is untrusted; an oversized answer is refused, not parsed.
+_MAX_ANSWER_BYTES = 2_000_000
 
 # brevlint's line-length limit when the gate runs it (the CLI's default too).
 _DEFAULT_MAX_LINE = 100
@@ -192,7 +198,8 @@ def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
         "changed_files": len(changed),
         "collected": collected,
         "engines_run": engines_run,
-        "low_risk": router.is_low_risk(recommendations) and not new_ids,
+        "low_risk": (router.is_low_risk(recommendations) and not new_ids and not still_open
+                     and not skipped),
         "recommendations": [
             {"engine": r["engine"], "escalation": r["escalation"],
              "paths": r["paths"], "reasons": r.get("reasons", [])}
@@ -215,8 +222,15 @@ def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
 _DETAIL_WIDTH = 140
 
 
+def _safe(text) -> str:
+    """Collapse whitespace and replace any character that is not printable, so
+    an escape sequence in a model's answer, a file name, or the record cannot
+    rewrite the terminal the report is read in."""
+    return "".join(ch if ch.isprintable() else "?" for ch in " ".join(str(text).split()))
+
+
 def _clip(text: str) -> str:
-    text = " ".join(str(text).split())
+    text = _safe(text)
     return text if len(text) <= _DETAIL_WIDTH else text[:_DETAIL_WIDTH - 3] + "..."
 
 
@@ -244,10 +258,10 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
           f"collectors: {summary['collected']}", file=e)
     if summary.get("deleted"):
         print(f"gate: {len(summary['deleted'])} deleted file(s) routed, not scanned: "
-              f"{', '.join(summary['deleted'])}", file=e)
+              f"{_safe(', '.join(summary['deleted']))}", file=e)
     if summary.get("skipped"):
         print(f"gate: {len(summary['skipped'])} file(s) could not be read as text and were not scanned: "
-              f"{', '.join(summary['skipped'])}", file=e)
+              f"{_safe(', '.join(summary['skipped']))}", file=e)
     if summary["recommendations"]:
         print("gate: recommended engines:", file=e)
         for r in summary["recommendations"]:
@@ -259,7 +273,7 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
                 print("      (run by the gate)", file=e)
                 continue
             ran = summary.get("engines_run", {})
-            ran_key = "code-review" if r["engine"] in ("/code-review", "ultra") else r["engine"]
+            ran_key = {"/code-review": "code-review"}.get(r["engine"], r["engine"])
             if ran_key in ran:
                 print(f"      (folded in by the gate: {ran[ran_key]} finding(s))", file=e)
                 continue
@@ -275,7 +289,7 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
           file=e)
     for fid in summary["new_signal"]:
         f = by_id[fid]
-        print(f"  - {fid} {f.file}:{f.line} {f.claim} [{f.status}]", file=e)
+        print(f"  - {fid} {_safe(f.file)}:{f.line} {_safe(f.claim)} [{f.status}]", file=e)
         for ln in _detail_lines(f):
             print(ln, file=e)
     open_ids = summary.get("still_open", [])
@@ -283,7 +297,7 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
         print(f"gate: {len(open_ids)} earlier finding(s) fired again and are still undecided:", file=e)
         for fid in open_ids:
             f = by_id[fid]
-            print(f"  - {fid} {f.file}:{f.line} {f.claim} [{f.status}]", file=e)
+            print(f"  - {fid} {_safe(f.file)}:{f.line} {_safe(f.claim)} [{f.status}]", file=e)
             for ln in _detail_lines(f):
                 print(ln, file=e)
     if summary["new_signal"] or open_ids:
@@ -296,13 +310,13 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
         if show_floor:
             for fid in summary["new_floor"]:
                 f = by_id[fid]
-                print(f"    · {fid} {f.file}:{f.line} {f.claim}", file=e)
+                print(f"    · {fid} {_safe(f.file)}:{f.line} {_safe(f.claim)}", file=e)
     if summary["reappeared_disposed"]:
         print("gate: a disposed finding fired again; re-check its reopens-if:", file=e)
         for fid in summary["reappeared_disposed"]:
             f = by_id[fid]
             conds = "; ".join(f.disposition.reopens_if) if f.disposition else ""
-            print(f"  - {fid} {f.file}:{f.line} {f.claim} [{f.disposition.state}] "
+            print(f"  - {fid} {_safe(f.file)}:{f.line} {_safe(f.claim)} [{f.disposition.state}] "
                   f"reopens-if: {conds or '(none set)'}", file=e)
             if f.disposition and f.disposition.rationale:
                 print(f"      your rationale: {_clip(f.disposition.rationale)}", file=e)
@@ -331,14 +345,29 @@ def extract_json(text: str) -> object:
         return json.loads(s[start:end + 1])
 
 
-def _save_run(root: Path, name: str, text: str) -> Path:
-    """Keep the raw model answer so any finding can be traced back to it."""
+def _run_path(root: Path, name: str) -> Path:
+    """A new, unique path under .algol/runs/: a microsecond stamp plus a random
+    suffix, so two runs never share a file."""
     runs = root / ".algol" / "runs"
     runs.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    path = runs / f"{name}-{stamp}.txt"
-    path.write_text(text, encoding="utf-8")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    return runs / f"{name}-{stamp}-{secrets.token_hex(3)}.txt"
+
+
+def _save_run(root: Path, name: str, text: str) -> Path:
+    """Keep a raw model answer so any finding can be traced back to it. The file
+    is created exclusively and never overwrites an earlier one."""
+    path = _run_path(root, name)
+    with open(path, "x", encoding="utf-8") as fh:
+        fh.write(text)
     return path
+
+
+def _read_capped(path: Path, what: str) -> str:
+    size = path.stat().st_size
+    if size > _MAX_ANSWER_BYTES:
+        raise GateEngineError(f"{what} is {size} bytes, over the {_MAX_ANSWER_BYTES}-byte limit")
+    return path.read_text(encoding="utf-8", errors="replace")
 
 
 def run_policy_review(root: Path, compiled: Path, paths: list[str], cmd: str,
@@ -359,19 +388,36 @@ def run_policy_review(root: Path, compiled: Path, paths: list[str], cmd: str,
     argv = shlex.split(cmd)
     if not argv:
         raise GateEngineError("policy-review: --run-policy-review needs a command")
+    # The answer streams to a file rather than into memory, so an oversized answer
+    # is measured on disk and refused, and the raw answer is kept for tracing.
+    if save:
+        out_path = _run_path(root, "policy-review")
+    else:
+        fd, tmp = tempfile.mkstemp(prefix="algol-policy-review-", suffix=".txt")
+        os.close(fd)
+        out_path = Path(tmp)
+        out_path.unlink()
     try:
-        proc = subprocess.run(argv, input=prompt, capture_output=True, text=True,
-                              timeout=timeout, cwd=root)
-    except FileNotFoundError:
-        raise GateEngineError(f"policy-review: command not found: {argv[0]}")
-    except subprocess.TimeoutExpired:
-        raise GateEngineError(f"policy-review: command timed out after {timeout}s")
-    if proc.returncode != 0:
-        tail = (proc.stderr or "").strip().splitlines()[-3:]
-        raise GateEngineError(f"policy-review: command exited {proc.returncode}: " + " | ".join(tail))
-    saved = _save_run(root, "policy-review", proc.stdout) if save else None
+        with open(out_path, "xb") as so, tempfile.TemporaryFile() as se:
+            try:
+                proc = subprocess.run(argv, input=prompt.encode("utf-8"), stdout=so, stderr=se,
+                                      timeout=timeout, cwd=root)
+            except FileNotFoundError:
+                raise GateEngineError(f"policy-review: command not found: {argv[0]}")
+            except subprocess.TimeoutExpired:
+                raise GateEngineError(f"policy-review: command timed out after {timeout}s")
+            if proc.returncode != 0:
+                se.seek(0)
+                tail = se.read(4096).decode("utf-8", "replace").strip().splitlines()[-3:]
+                raise GateEngineError(f"policy-review: command exited {proc.returncode}: "
+                                      + _safe(" | ".join(tail)))
+        answer = _read_capped(out_path, "policy-review: the model answer")
+    finally:
+        if not save and out_path.exists():
+            out_path.unlink()
+    saved = out_path if save else None
     try:
-        findings = policy_review.validate_finding_set(extract_json(proc.stdout))
+        findings = policy_review.validate_finding_set(extract_json(answer))
     except (json.JSONDecodeError, policy_review.ReviewOutputError) as e:
         where = f" (raw answer saved to {saved})" if saved else ""
         raise GateEngineError(f"policy-review: model answer did not match the schema: {e}{where}")
@@ -488,6 +534,13 @@ def main(argv: list[str] | None = None) -> int:
         print("gate: no changed files; nothing to do", file=sys.stderr)
         return 0
 
+    # Model answers name files; only files in this change may be read for them,
+    # so a model cannot point the gate at a path outside the repository.
+    in_change = set(_change_paths(changed, root))
+
+    def read_in_change(rel: str):
+        return read(rel) if rel in in_change else None
+
     # Engines the gate was asked to fold in. Any failure stops before the write.
     engine_rows: dict[str, list[dict]] = {}
     try:
@@ -512,18 +565,24 @@ def main(argv: list[str] | None = None) -> int:
                     save=not args.dry_run,
                     touched={p: touched.get(p, []) for p in paths} if touched is not None else None,
                     read=read)
-                engine_rows["policy-review"] = _policy_rows(findings, touched, read)
+                engine_rows["policy-review"] = _policy_rows(findings, touched, read_in_change)
         elif args.policy_review_output is not None:
             if not args.policy_review_output.is_file():
                 raise GateEngineError(f"policy-review output not found: {args.policy_review_output}")
-            obj = extract_json(args.policy_review_output.read_text(encoding="utf-8"))
-            findings = policy_review.validate_finding_set(obj)
-            engine_rows["policy-review"] = _policy_rows(findings, touched, read)
+            raw = _read_capped(args.policy_review_output, "policy-review output")
+            if not args.dry_run:
+                _save_run(root, "policy-review-import", raw)
+            findings = policy_review.validate_finding_set(extract_json(raw))
+            engine_rows["policy-review"] = _policy_rows(findings, touched, read_in_change)
         if args.code_review_output is not None:
             if not args.code_review_output.is_file():
                 raise GateEngineError(f"code-review output not found: {args.code_review_output}")
-            rows = code_review_adapter.load(args.code_review_output, args.code_review_engine)
-            engine_rows["code-review"] = [r.to_dict() for r in rows]
+            raw = _read_capped(args.code_review_output, "code-review output")
+            if not args.dry_run:
+                _save_run(root, f"{args.code_review_engine}-import", raw)
+            rows = code_review_adapter.normalize(code_review_adapter.validate(json.loads(raw)),
+                                                 args.code_review_engine)
+            engine_rows[args.code_review_engine] = [r.to_dict() for r in rows]
     except (GateEngineError, json.JSONDecodeError, policy_review.ReviewOutputError,
             code_review_adapter.CodeReviewInputError) as exc:
         print(f"gate: {exc}", file=sys.stderr)

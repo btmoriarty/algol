@@ -76,7 +76,13 @@ class TestInjectlint(unittest.TestCase):
         self.assertIn((4, "injectlint/role-reassignment"), ids)
         self.assertIn((5, "injectlint/invisible-characters"), ids)
         self.assertIn((6, "injectlint/invisible-characters"), ids)
-        self.assertFalse([i for i in ids if i[0] in (7, 8)])
+        # The marker hides the match but leaves a visible, low-confidence trace.
+        self.assertEqual([i for i in ids if i[0] == 7], [(7, "injectlint/suppressed")])
+        self.assertFalse([i for i in ids if i[0] == 8])
+
+    def test_marker_never_hides_invisible_characters(self) -> None:
+        ids = [r.rule_id for r in injectlint.lint_text("a.py", "x = 1  # injectlint:ignore" + ZWSP)]
+        self.assertIn("injectlint/invisible-characters", ids)
 
     def test_invisible_evidence_is_shown_as_codepoints(self) -> None:
         rows = injectlint.lint_text("a.py", "a" + ZWSP + "b")

@@ -76,6 +76,20 @@ class ReviewOutputError(Exception):
     """The model output did not match the finding-set schema."""
 
 
+MAX_FINDINGS = 500      # more than this in one answer is refused, not parsed
+MAX_FIELD_CHARS = 2000  # evidence and message are cut to this length
+
+
+def safe_relpath(path: str) -> bool:
+    """True for a plain relative path: not absolute, no '..' part, no NUL or
+    control character. A model's file name is untrusted input."""
+    if not path or path.startswith(('/', '\\')) or (len(path) > 1 and path[1] == ':'):
+        return False
+    if any(ord(c) < 32 or ord(c) == 127 for c in path):
+        return False
+    return '..' not in path.replace('\\', '/').split('/')
+
+
 def _ranges_text(ranges: list[tuple[int, int]]) -> str:
     return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in ranges)
 
@@ -129,7 +143,7 @@ def _squash(s: str) -> str:
 def anchored(findings: list[dict], read) -> tuple[list[dict], list[dict]]:
     """Split findings into those whose evidence is really in the file and those
     that are not. Evidence is either a file:line anchor naming the finding's own
-    file and an existing line, or a quote that appears (whitespace-insensitive)
+    file and its own cited line, which must exist, or a quote that appears (whitespace-insensitive)
     within ANCHOR_WINDOW lines of the cited line. A model can misquote or invent
     code; a finding resting on text the file does not contain is not evidence."""
     kept, dropped = [], []
@@ -145,7 +159,8 @@ def anchored(findings: list[dict], read) -> tuple[list[dict], list[dict]]:
         ev = f["evidence"].strip()
         m = _ANCHOR.match(ev)
         if m:
-            ok = m.group("file") == f["file"] and 1 <= int(m.group("line")) <= len(lines)
+            ok = (m.group("file") == f["file"] and int(m.group("line")) == f["line"]
+                  and 1 <= f["line"] <= len(lines))
         else:
             lo = max(0, f["line"] - 1 - ANCHOR_WINDOW)
             hi = min(len(lines), max(f["line"], 1) + ANCHOR_WINDOW)
@@ -175,6 +190,8 @@ def validate_finding_set(obj: object) -> list[dict]:
     findings = obj.get("findings")
     if not isinstance(findings, list):
         raise ReviewOutputError("output.findings must be a list (empty is allowed)")
+    if len(findings) > MAX_FINDINGS:
+        raise ReviewOutputError(f"output has {len(findings)} findings, over the limit of {MAX_FINDINGS}")
     for i, f in enumerate(findings):
         where = f"findings[{i}]"
         if not isinstance(f, dict):
@@ -182,10 +199,12 @@ def validate_finding_set(obj: object) -> list[dict]:
         for key, typ in (("file", str), ("axis", str), ("evidence", str), ("message", str)):
             if not isinstance(f.get(key), typ) or not f.get(key):
                 raise ReviewOutputError(f"{where}.{key}: required non-empty {typ.__name__}")
-        if not isinstance(f.get("line"), int) or f["line"] < 0:
+        if not safe_relpath(f["file"]):
+            raise ReviewOutputError(f"{where}.file: must be a relative path inside the repository")
+        if isinstance(f.get("line"), bool) or not isinstance(f.get("line"), int) or f["line"] < 0:
             raise ReviewOutputError(f"{where}.line: required non-negative integer")
         c = f.get("confidence")
-        if not isinstance(c, (int, float)) or not (0.0 <= float(c) <= 1.0):
+        if isinstance(c, bool) or not isinstance(c, (int, float)) or not (0.0 <= float(c) <= 1.0):
             raise ReviewOutputError(f"{where}.confidence: required number in [0.0, 1.0]")
     return findings
 
@@ -200,8 +219,8 @@ def normalize(findings: list[dict]) -> list[EvidenceRow]:
                 line=int(f["line"]),
                 standard=f["axis"],
                 confidence=float(f["confidence"]),
-                evidence=f["evidence"],
-                message=f["message"],
+                evidence=f["evidence"][:MAX_FIELD_CHARS],
+                message=f["message"][:MAX_FIELD_CHARS],
             )
         )
     return rows
