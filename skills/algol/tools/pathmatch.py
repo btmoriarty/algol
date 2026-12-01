@@ -69,7 +69,9 @@ def glob_to_regex(pattern: str) -> re.Pattern:
         else:
             out += re.escape(pattern[i])
             i += 1
-    return re.compile("^" + out + "$")
+    # DOTALL and \Z: a file name containing a newline still matches `**`, and
+    # `$` cannot match just before a trailing newline.
+    return re.compile(out + r"\Z", re.DOTALL)
 
 
 def matches(pattern: str, rel_posix_path: str) -> bool:

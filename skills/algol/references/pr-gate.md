@@ -65,6 +65,15 @@ LOGNAME, SHELL, LANG, LC_ALL, LC_CTYPE, TERM and TMPDIR; `--model-env NAME`
 passes more. seclint's secret matches, including private key bodies, are masked
 in the prompt with line numbers kept.
 
+### What counts as the change
+
+Against the working tree, the change includes new files git does not track yet
+(ignored files excluded); each is treated as new in its entirety. A file name
+with a control character is an `algol/control-character-in-path` finding, and
+globs match names containing newlines. An undecided finding in a file the
+change touches stays open even when the latest engine answer leaves it out,
+and `--enforce` counts it.
+
 ### Enforcement and self-checks
 
 `--enforce` makes the gate exit 3 unless every recommended engine ran through

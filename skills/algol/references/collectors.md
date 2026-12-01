@@ -82,6 +82,11 @@ The reasoning-heavy security judgment (business-logic flaws, missing controls,
 attack-path chaining) is not in the collector. It routes to a model pass, so the
 collector never claims a verdict it cannot derive.
 
+A line carrying `seclint:ignore` skips seclint's pattern rules, except the
+secret rules (AWS key, private key, hardcoded password), which the marker never
+hides. Wherever the marker hides a match, it leaves a low-confidence
+`seclint/suppressed` row.
+
 ## injectlint
 
 `tools/injectlint.py` flags text in a change that is aimed at a model instead

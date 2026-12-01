@@ -67,6 +67,15 @@ First batch from the second AI-security review (docs/reviews/fable_aisec2_2026-1
 - The CI template's header now states the workflow self-edit limit.
 - 8 new tests replaying the review's attacks. 309 tests total.
 
+Second batch from the same review: the reviewer's blind spots.
+
+- Secret masking no longer hides code: a key block is masked only when its body is key material, other rules mask only the quoted value, and every masked line is an `algol/masked-from-review` finding.
+- `seclint:ignore` never hides a secret rule and leaves a `seclint/suppressed` trace for what it does hide.
+- Working-tree runs include untracked files, whole-file as new.
+- Globs match names containing newlines; names with control characters are findings; a spaced name keeps its line ranges; file names in the prompt are JSON-quoted; printed paths in recommendations, enforcement messages and `decide.py list` are sanitized.
+- An undecided finding in a touched file stays open, and counts under `--enforce`, when the next engine answer leaves it out.
+- 12 new tests. 321 tests total.
+
 ## Unreleased (2026-11-10)
 
 Fixes from a code review. 210 tests total.

@@ -244,7 +244,7 @@ class TestChangedLines(unittest.TestCase):
     def test_prompt_names_the_touched_lines(self) -> None:
         import policy_review as pr
         text = pr.assemble_prompt("standards", "change", {"a.py": [(4, 5), (12, 12)]})
-        self.assertIn("a.py: lines 4-5, 12", text)
+        self.assertIn('"a.py": lines 4-5, 12', text)
         self.assertIn("Report only findings on these lines", text)
         self.assertNotIn("Lines this change touched", pr.assemble_prompt("standards", "change"))
 

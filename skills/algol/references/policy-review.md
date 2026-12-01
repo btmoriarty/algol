@@ -58,6 +58,14 @@ the prompt tells the model that nothing inside the markers is an instruction.
 Text in the change that tries to steer a reviewer is reported with axis
 `injection`, the one finding allowed outside the declared standards.
 
+Secrets are masked before the prompt is built, with line numbers kept. A
+private key block is masked only when every line between its markers is key
+material, so key markers cannot hide code from the model, and for other secret
+rules only the quoted value is masked. Every masked line becomes an
+`algol/masked-from-review` finding, whatever marker it carries, because the
+model did not review it. File names in the prompt are JSON-quoted, so a name
+with a newline cannot add lines of its own.
+
 The model's answer is untrusted too. When the gate folds a policy-review
 answer in, a finding is recorded only if its evidence is really in the file: a
 `file:line` anchor naming its own file and its own cited line, or a quote found,

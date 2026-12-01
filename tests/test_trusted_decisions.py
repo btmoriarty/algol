@@ -79,7 +79,7 @@ class TestChangeCannotDecideItsOwnFindings(unittest.TestCase):
             root = project(tmp)
             git(root, "checkout", "-qb", "pr")
             (root / "evil.py").write_text(KEY_LINE)
-            git(root, "add", "-A")  # untracked files are batch 2
+            git(root, "add", "-A")
             quiet(gate.main, gate_args(root, "--base", "main"))   # the agent runs the gate locally
             decide_all(root)                                      # and accepts its own secret
             git(root, "add", "-A")
@@ -183,7 +183,7 @@ class TestSignedProposals(unittest.TestCase):
         root = self.root
         git(root, "checkout", "-qb", "pr")
         (root / "evil.py").write_text(KEY_LINE)
-        git(root, "add", "-A")  # untracked files are batch 2
+        git(root, "add", "-A")
         quiet(gate.main, gate_args(root, "--base", "main"))
         decide_all(root)
         git(root, "add", "-A")
@@ -196,7 +196,7 @@ class TestSignedProposals(unittest.TestCase):
         root = self.root
         git(root, "checkout", "-qb", "pr")
         (root / "a.py").write_text(KEY_LINE)
-        git(root, "add", "-A")  # untracked files are batch 2
+        git(root, "add", "-A")
         quiet(gate.main, gate_args(root, "--base", "main"))
         decide_all(root)
         git(root, "add", "-A")

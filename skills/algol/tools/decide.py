@@ -57,7 +57,8 @@ def _cmd_list(args) -> int:
             continue
         state = f.disposition.state if f.disposition else "undecided"
         floor = " floor" if f.is_floor else ""
-        print(f"{f.id}  {state:<9}  {f.status}{floor}  {f.file}:{f.line}  {f.claim}")
+        safe = lambda s: "".join(ch if ch.isprintable() else "?" for ch in str(s))  # noqa: E731
+        print(f"{f.id}  {state:<9}  {f.status}{floor}  {safe(f.file)}:{f.line}  {safe(f.claim)}")
     return 0
 
 

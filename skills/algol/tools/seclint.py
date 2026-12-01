@@ -38,6 +38,9 @@ from evidence import EvidenceRow, rows_to_json  # noqa: E402
 from pathmatch import collect_targets  # noqa: E402
 
 IGNORE_MARKER = "seclint:ignore"
+# Rules the ignore marker never suppresses: an exposed secret is urgent whatever
+# a comment beside it says.
+SECRET_RULES = ("seclint/aws-access-key", "seclint/private-key", "seclint/hardcoded-password")
 
 # Each rule: id, regex, message, cwe, confidence, optional "unless" regex that
 # suppresses the match on the same line, optional "mask" to redact the match.
@@ -87,13 +90,18 @@ def lint_text(path: str, text: str, standard: str, rules: list[dict]) -> list[Ev
     compiled = _compile(rules)
     rows: list[EvidenceRow] = []
     for i, line in enumerate(text.split("\n"), start=1):
-        if IGNORE_MARKER in line:
-            continue
+        # The marker is written by whoever wrote the line, so it cannot hide a
+        # secret, and a rule it does hide leaves a seclint/suppressed trace.
+        ignored = IGNORE_MARKER in line
+        hidden = 0
         for rule in compiled:
             if rule["_unless"] is not None and rule["_unless"].search(line):
                 continue
             m = rule["_re"].search(line)
             if not m:
+                continue
+            if ignored and rule["id"] not in SECRET_RULES:
+                hidden += 1
                 continue
             matched = m.group(0)
             evidence = _mask(matched) if rule.get("mask") else matched
@@ -109,6 +117,12 @@ def lint_text(path: str, text: str, standard: str, rules: list[dict]) -> list[Ev
                     message=f"{rule['message']} ({rule['cwe']})",
                 )
             )
+        if hidden:
+            rows.append(EvidenceRow(
+                rule_id="seclint/suppressed", file=path, line=i, col=line.find(IGNORE_MARKER) + 1,
+                standard=standard, confidence=0.3, evidence=IGNORE_MARKER,
+                message=f"{IGNORE_MARKER} hides {hidden} security match(es) on this line",
+            ))
     return rows
 
 

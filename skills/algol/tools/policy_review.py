@@ -96,7 +96,7 @@ def _ranges_text(ranges: list[tuple[int, int]]) -> str:
 
 def change_block(texts: dict[str, str | None]) -> str:
     """Format the files under review, path then body, skipping unreadable ones."""
-    return "\n\n".join(f"### {p}\n\n```\n{body}\n```" for p, body in texts.items() if body is not None)
+    return "\n\n".join(f"### {json.dumps(p)}\n\n```\n{body}\n```" for p, body in texts.items() if body is not None)
 
 
 def assemble_prompt(review_md: str, change_text: str,
@@ -111,7 +111,8 @@ def assemble_prompt(review_md: str, change_text: str,
     schema = json.dumps(FINDING_SET_SCHEMA, indent=2)
     focus = ""
     if touched:
-        listed = "\n".join(f"- {path}: lines {_ranges_text(r)}" for path, r in sorted(touched.items()) if r)
+        listed = "\n".join(f"- {json.dumps(path)}: lines {_ranges_text(r)}"
+                           for path, r in sorted(touched.items()) if r)
         focus = (
             "\n\n## Lines this change touched\n\n"
             "Report only findings on these lines. The rest of each file is context: "
@@ -135,28 +136,57 @@ def assemble_prompt(review_md: str, change_text: str,
 _PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S)
 
 
-def mask_secrets(text: str) -> str:
-    """Mask what seclint's secret rules match before text goes to a model: the
-    body of a private key block line by line, and each masked rule's match. Line
-    count and line numbers are kept, so findings and anchors still line up."""
+_KEY_BODY = re.compile(r"[A-Za-z0-9+/=]+\Z")
+_KEY_HEADER = re.compile(r"[A-Za-z-]+: ")
+_QUOTED = re.compile(r"""(["'])(.+?)\1""")
+
+
+def _mask_value(matched: str) -> str:
+    """Mask only the quoted value inside a match, so the name and the code around
+    it stay visible to the reviewer; mask the whole match when nothing is quoted."""
     import seclint
+    q = _QUOTED.search(matched)
+    if q is None:
+        return seclint._mask(matched)
+    return matched[:q.start(2)] + seclint._mask(q.group(2)) + matched[q.end(2):]
 
-    def _pem(m: re.Match) -> str:
-        lines = m.group(0).split("\n")
-        return "\n".join([lines[0]] + ["[redacted]"] * (len(lines) - 2) + [lines[-1]]) if len(lines) > 1 \
-            else "[redacted private key]"
 
-    text = _PEM.sub(_pem, text)
+def mask_secrets_report(text: str) -> tuple[str, list[int]]:
+    """Mask secrets before text goes to a model, and report which lines were
+    masked. A private key block is masked only when every line between its
+    markers is key material (base64, or a PEM header such as Proc-Type), so key
+    markers cannot be used to hide code from the reviewer. For seclint's other
+    masked rules only the quoted value is masked. Line numbers are kept."""
+    import seclint
+    lines = text.split("\n")
+    masked: set[int] = set()
+    for m in _PEM.finditer(text):
+        first = text.count("\n", 0, m.start())
+        block = m.group(0).split("\n")
+        body = [ln.strip() for ln in block[1:-1]]
+        if body and all(_KEY_BODY.match(ln) or _KEY_HEADER.match(ln) or not ln for ln in body):
+            for k in range(first + 1, first + len(block) - 1):
+                lines[k] = "[redacted]"
+                masked.add(k + 1)
     rules = [(re.compile(r["regex"]), re.compile(r["unless"]) if r.get("unless") else None)
              for r in seclint.DEFAULT_RULES if r.get("mask")]
-    out = []
-    for line in text.split("\n"):
+    for k, line in enumerate(lines):
+        if line == "[redacted]" and (k + 1) in masked:
+            continue
+        new = line
         for rx, unless in rules:
-            if unless is not None and unless.search(line):
+            if unless is not None and unless.search(new):
                 continue
-            line = rx.sub(lambda m: seclint._mask(m.group(0)), line)
-        out.append(line)
-    return "\n".join(out)
+            new = rx.sub(lambda m: _mask_value(m.group(0)), new)
+        if new != line:
+            lines[k] = new
+            masked.add(k + 1)
+    return "\n".join(lines), sorted(masked)
+
+
+def mask_secrets(text: str) -> str:
+    """The masked text alone; see mask_secrets_report."""
+    return mask_secrets_report(text)[0]
 
 
 _ANCHOR = re.compile(r"^(?P<file>\S+):(?P<line>\d+)$")

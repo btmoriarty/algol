@@ -48,8 +48,13 @@ class TestRules(unittest.TestCase):
         )
 
     def test_ignore_marker_skips_line(self) -> None:
+        # The rule is hidden, but the marker leaves a low-confidence trace.
         rows = lint("os.system(cmd)  # seclint:ignore\n")
-        self.assertEqual(rows, [])
+        self.assertEqual(ids(rows), {"seclint/suppressed"})
+
+    def test_ignore_marker_never_hides_a_secret(self) -> None:
+        rows = lint('key = "AKIAABCDEFGHIJKLMNOP"  # seclint:ignore\n')
+        self.assertIn("seclint/aws-access-key", ids(rows))
 
     def test_verify_false_and_pickle(self) -> None:
         self.assertIn("seclint/tls-verify-disabled", ids(lint("requests.get(u, verify=False)\n")))

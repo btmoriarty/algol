@@ -218,6 +218,16 @@ def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
         fid for fid in carried_disposed
         if (after[fid].file, after[fid].line, after[fid].claim) in run_keys
     ]
+    # An undecided finding in a file this change touches is open work even when
+    # the latest engine answer leaves it out: an answer that omits a finding is
+    # not a decision about it.
+    touched_files = set(changed)
+    open_in_change = [
+        fid for fid in carried_ids
+        if after[fid].disposition is None and not after[fid].is_floor
+        and after[fid].file in touched_files
+        and (after[fid].file, after[fid].line, after[fid].claim) not in run_keys
+    ]
     # A decision covers the evidence it was made on. When the finding now carries
     # different evidence, the decision no longer covers it and is asked again.
     changed_since = [fid for fid in reappeared if not after[fid].decision_is_current()]
@@ -238,7 +248,7 @@ def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
         "collected": collected,
         "engines_run": engines_run,
         "low_risk": (router.is_low_risk(recommendations) and not new_ids and not still_open
-                     and not skipped and not reappeared),
+                     and not skipped and not reappeared and not open_in_change),
         "recommendations": [
             {"engine": r["engine"], "escalation": r["escalation"],
              "paths": r["paths"], "reasons": r.get("reasons", [])}
@@ -252,6 +262,7 @@ def run_gate(root: Path, routing: dict, scanner: dict, changed: list[str],
         "reappeared_disposed": sorted(reappeared),
         "still_open": sorted(still_open),
         "changed_since_decision": sorted(changed_since),
+        "open_in_change": sorted(open_in_change),
         "snapshot": getattr(read, "snapshot", "working tree"),
         "skipped": skipped,
         "deleted": sorted(deleted),
@@ -308,7 +319,7 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
             if r["engine"] == "skip":
                 continue
             tag = " [escalated: undo-cost]" if r["escalation"] else ""
-            print(f"  - {r['engine']}{tag}: {', '.join(r['paths']) or '(default)'}", file=e)
+            print(f"  - {r['engine']}{tag}: {_safe(', '.join(r['paths'])) or '(default)'}", file=e)
             if r["engine"] in ("seclint", "brevlint"):
                 print("      (run by the gate)", file=e)
                 continue
@@ -351,6 +362,13 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
             for fid in summary["new_floor"]:
                 f = by_id[fid]
                 print(f"    · {fid} {_safe(f.file)}:{f.line} {_safe(f.claim)}", file=e)
+    quiet_open = summary.get("open_in_change", [])
+    if quiet_open:
+        print(f"gate: {len(quiet_open)} undecided finding(s) in files this change touches did not fire "
+              "this run; they are still open:", file=e)
+        for fid in quiet_open:
+            f = by_id[fid]
+            print(f"  - {fid} {_safe(f.file)}:{f.line} {_safe(f.claim)} [{f.status}]", file=e)
     changed_ids = summary.get("changed_since_decision", [])
     if changed_ids:
         print(f"gate: {len(changed_ids)} decided finding(s) now carry evidence the decision did not see; "
@@ -558,6 +576,21 @@ def decision_log_rows(base: Record | None, events_path: Path) -> list[dict]:
     return rows
 
 
+def control_character_rows(paths, root: Path) -> list[dict]:
+    """A finding for each changed path containing a control character (a newline,
+    a tab, an escape). Such names can split a path across lines in tool output
+    and prompts; they are rarely legitimate in a repository."""
+    rows = []
+    for p in paths:
+        rel = repo_relative(p, root) or str(p)
+        if any(ord(c) < 32 or ord(c) == 127 for c in rel):
+            rows.append({"rule_id": "algol/control-character-in-path", "file": rel, "line": 0, "col": 1,
+                         "standard": "ai-security", "confidence": 1.0, "evidence": json.dumps(rel),
+                         "message": "this file name contains a control character, which can hide text in "
+                                    "output and prompts"})
+    return rows
+
+
 def trusted_record(root: Path, ref: str, rel: str) -> Record | None:
     """The record as it stands at a trusted ref, or None if the ref has none."""
     proc = subprocess.run(["git", "-C", str(root), "show", f"{ref}:./{rel}"], capture_output=True)
@@ -691,14 +724,14 @@ def enforcement_failures(summary: dict, waived: set[str], rejected: int,
             continue
         if eng in waived:
             continue
-        out.append(f"{eng} was recommended for {', '.join(r['paths']) or 'the change'} and did not run "
+        out.append(f"{eng} was recommended for {_safe(', '.join(r['paths'])) or 'the change'} and did not run "
                    f"through the gate (run it, or pass --waive {eng})")
     if summary.get("skipped"):
         out.append(f"{len(summary['skipped'])} changed file(s) could not be read and were not reviewed")
     if rejected:
         out.append(f"{rejected} model finding(s) cited evidence that is not in the file")
     undecided = (len(summary.get("new_signal", [])) + len(summary.get("still_open", []))
-                 + len(summary.get("changed_since_decision", [])))
+                 + len(summary.get("changed_since_decision", [])) + len(summary.get("open_in_change", [])))
     if undecided:
         out.append(f"{undecided} finding(s) need a decision (decide.py set <id> ...)")
     if unsigned:
@@ -843,13 +876,21 @@ def main(argv: list[str] | None = None) -> int:
     # so a model cannot point the gate at a path outside the repository.
     in_change = set(_change_paths(changed, root))
 
+    masked_lines: dict[str, list[int]] = {}
+
     def read_in_change(rel: str):
-        """The text a model sees for a file in this change, with seclint's secret
-        matches masked. Anchoring compares against the same masked text."""
+        """The text a model sees for a file in this change, with secrets masked.
+        Anchoring compares against the same masked text. Masked lines are
+        recorded, because the model did not review them."""
         if rel not in in_change:
             return None
         text = read(rel)
-        return None if text is None else policy_review.mask_secrets(text)
+        if text is None:
+            return None
+        masked_text, lines = policy_review.mask_secrets_report(text)
+        if lines:
+            masked_lines[rel] = lines
+        return masked_text
 
     # Engines the gate was asked to fold in. Any failure stops before the write.
     engine_rows: dict[str, list[dict]] = {}
@@ -900,6 +941,14 @@ def main(argv: list[str] | None = None) -> int:
         print("gate: record not written", file=sys.stderr)
         return 1
 
+    # A line masked before the model saw it was not reviewed by the model. Each
+    # becomes a finding, whatever marker the line carries, unless seclint already
+    # reports a secret there.
+    masked_rows = [{"rule_id": "algol/masked-from-review", "file": rel, "line": n, "col": 1,
+                    "standard": "ai-security", "confidence": 1.0, "evidence": f"{rel}:{n}",
+                    "message": "this line was masked as a secret before the model saw it, so the model did "
+                               "not review it; check that it is a secret and not code"}
+                   for rel, lines in sorted(masked_lines.items()) for n in lines]
     local = Record.from_json(record_path.read_text(encoding="utf-8")) if record_path.is_file() else None
     algol_rows: list[dict] = []
     if args.policy_ref is None:
@@ -931,6 +980,8 @@ def main(argv: list[str] | None = None) -> int:
     # Algol's own checks on itself: changes to review governance, decisions that
     # bypassed the decision log, and compiled artifacts that drifted from policy.
     algol_rows += governance_rows(changed, deleted, root, read)
+    algol_rows += control_character_rows(changed + deleted, root)
+    algol_rows += masked_rows
     algol_rows += [{"rule_id": "algol/compiled-out-of-sync", "file": f".algol/compiled/{name}", "line": 0,
                     "col": 1, "standard": "governance", "confidence": 1.0, "evidence": name,
                     "message": "this compiled artifact does not match a fresh compile of policy.toml"}

@@ -68,7 +68,19 @@ def changed_files(root: str | Path = ".", base: str | None = None,
         # The snapshot under review is the index or the head ref, not the
         # working tree, so a file need not exist on disk to be part of it.
         return names
+    # Against the working tree, a new file the author has not added to git is
+    # part of the change too; git diff alone never lists it.
+    names += [n for n in untracked_files(root) if n not in names]
     return [n for n in names if (root / n).is_file()]
+
+
+def untracked_files(root: str | Path) -> list[str]:
+    """New files git does not track yet, ignored files excluded, relative to root."""
+    proc = subprocess.run(["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z"],
+                          capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
+    if proc.returncode != 0:
+        raise RuntimeError(f"git ls-files failed: {proc.stderr.strip()}")
+    return _parse_names(proc.stdout)
 
 
 def deleted_files(root: str | Path = ".", base: str | None = None,
@@ -213,7 +225,8 @@ def parse_line_ranges(patch: str) -> dict[str, list[tuple[int, int]]]:
         # A file header only appears between "diff --git" and the first hunk;
         # an added line that happens to read "++ x" shows up as "+++ x" later.
         if in_header and line.startswith("+++ "):
-            name = unquote_path(line[4:])
+            # git ends a header with a tab when the name contains a space.
+            name = unquote_path(line[4:].removesuffix("\t"))
             current = None if name == "/dev/null" else name
             if current is not None:
                 out.setdefault(current, [])
@@ -247,7 +260,18 @@ def changed_lines(root: str | Path = ".", base: str | None = None, head: str | N
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
     if proc.returncode != 0:
         raise RuntimeError(f"git diff failed: {proc.stderr.strip() or proc.stdout.strip()}")
-    return parse_line_ranges(proc.stdout)
+    ranges = parse_line_ranges(proc.stdout)
+    if not staged and not head:
+        # An untracked file is new in its entirety.
+        for rel in untracked_files(root):
+            if paths and rel not in paths:
+                continue
+            try:
+                count = (root / rel).read_bytes().count(b"\n") + 1
+            except OSError:
+                continue
+            ranges.setdefault(rel, [(1, max(count, 1))])
+    return ranges
 
 
 def main(argv: list[str] | None = None) -> int:
