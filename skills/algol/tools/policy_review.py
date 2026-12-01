@@ -132,6 +132,33 @@ def assemble_prompt(review_md: str, change_text: str,
     )
 
 
+_PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S)
+
+
+def mask_secrets(text: str) -> str:
+    """Mask what seclint's secret rules match before text goes to a model: the
+    body of a private key block line by line, and each masked rule's match. Line
+    count and line numbers are kept, so findings and anchors still line up."""
+    import seclint
+
+    def _pem(m: re.Match) -> str:
+        lines = m.group(0).split("\n")
+        return "\n".join([lines[0]] + ["[redacted]"] * (len(lines) - 2) + [lines[-1]]) if len(lines) > 1 \
+            else "[redacted private key]"
+
+    text = _PEM.sub(_pem, text)
+    rules = [(re.compile(r["regex"]), re.compile(r["unless"]) if r.get("unless") else None)
+             for r in seclint.DEFAULT_RULES if r.get("mask")]
+    out = []
+    for line in text.split("\n"):
+        for rx, unless in rules:
+            if unless is not None and unless.search(line):
+                continue
+            line = rx.sub(lambda m: seclint._mask(m.group(0)), line)
+        out.append(line)
+    return "\n".join(out)
+
+
 _ANCHOR = re.compile(r"^(?P<file>\S+):(?P<line>\d+)$")
 ANCHOR_WINDOW = 3  # lines either side of the cited line a quote may span
 

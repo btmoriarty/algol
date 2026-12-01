@@ -23,6 +23,8 @@ or to gate.py.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
 import re
 import subprocess
 import sys
@@ -115,6 +117,58 @@ def snapshot_reader(root: str | Path = ".", head: str | None = None, staged: boo
 
     read.snapshot = "staged index" if staged else (f"head {head}" if head else "working tree")
     return read
+
+
+def _git_out(root: Path, *args: str, env: dict | None = None) -> str:
+    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, env=env)
+    if proc.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args[:2])} failed: {proc.stderr.strip() or proc.stdout.strip()}")
+    return proc.stdout.strip()
+
+
+def pin_snapshot(root: str | Path, base: str | None, head: str | None,
+                 staged: bool) -> tuple[str | None, str | None, str]:
+    """Resolve the change under review to fixed object ids once, before anything
+    is read, so a moving branch or a re-staged index cannot change what is
+    reviewed partway through. Returns (base, head, label):
+
+      --head      head resolves to its commit id, base to its commit id.
+      --staged    the index is written to a tree and wrapped in a snapshot commit whose parent
+                  is HEAD; base is HEAD. The
+                  commit object is never referenced by a branch.
+      neither     the working tree cannot be pinned; head is None.
+
+    Raises RuntimeError if git fails."""
+    root = Path(root)
+    resolve = lambda ref: _git_out(root, "rev-parse", "--verify", f"{ref}^{{commit}}")  # noqa: E731
+    if staged:
+        tree = _git_out(root, "write-tree")
+        parent = resolve("HEAD")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "algol", "GIT_AUTHOR_EMAIL": "algol@localhost",
+               "GIT_COMMITTER_NAME": "algol", "GIT_COMMITTER_EMAIL": "algol@localhost"}
+        commit = _git_out(root, "commit-tree", tree, "-p", parent, "-m", "algol: staged snapshot", env=env)
+        return parent, commit, f"staged index (snapshot {commit[:12]})"
+    if head:
+        sha = resolve(head)
+        return (resolve(base) if base else None), sha, f"head {head} ({sha[:12]})"
+    return (resolve(base) if base else None), None, "working tree (not pinned)"
+
+
+def tree_of(root: str | Path, commit: str) -> str:
+    return _git_out(Path(root), "rev-parse", f"{commit}^{{tree}}")
+
+
+def blob_sha(data: bytes) -> str:
+    """The id git gives these bytes as a blob, so a manifest can be compared with
+    any later tree without storing the content."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def blob_at(root: str | Path, rev: str, rel: str) -> str | None:
+    """The blob id of rel in rev, or None if rel is not in rev."""
+    proc = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", f"{rev}:./{rel}"],
+                          capture_output=True, text=True)
+    return proc.stdout.strip() if proc.returncode == 0 else None
 
 
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")

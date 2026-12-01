@@ -48,6 +48,16 @@ Fixes from the Codex AI-security review (docs/reviews/codex_aisec_2026-12-01.md)
 - README: new section, "Trust boundary".
 - 24 new tests. 289 tests total.
 
+Trust-boundary work from the same review (scope C).
+
+- `permissions.py` generates Claude Code permission rules from the policy: `Edit(...)` rules for undo-cost paths (ask, or deny with `--mode deny`), deny rules for `.algol/policy.toml` and `.algol/compiled/`, and with `--sandbox` the Bash sandbox's `denyWrite` paths, including existing matches for wildcard globs. `--write` merges into a settings file.
+- `--policy-ref REF` reads the policy from a git ref, so a branch cannot weaken its own review. `docs/ci/algol-gate.yml` runs a pinned Algol in CI with `--policy-ref` and `--enforce`, on pull requests and merge queues.
+- The gate pins `--head` and `--staged` changes to commit ids before reading, and writes a manifest of the commit, tree, policy hash and reviewed blobs. `merge_check.py` exits 3 when a merge carries files or bytes the review did not see.
+- The model command runs with an environment allowlist (`--model-env` adds names), an empty working directory, and seclint's secret matches masked in the prompt; anchoring checks against the same masked text.
+- `--require-signed-decisions` counts a decision only when the commit that logged it in `events.jsonl` is SSH-signed by a key in `.algol/allowed_signers`.
+- README: the Trust boundary section now says what each limit's mitigation is.
+- 12 new tests. 301 tests total.
+
 ## Unreleased (2026-11-10)
 
 Fixes from a code review. 210 tests total.

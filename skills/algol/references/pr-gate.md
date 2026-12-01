@@ -29,6 +29,34 @@ snapshot. Deleted files are routed but not scanned, so deleting a migration or
 an auth module still escalates on undo-cost. A changed file that cannot be read
 as text is listed as skipped instead of dropping out silently.
 
+### Pinned snapshots, manifests and merge
+
+With `--head` or `--staged`, the gate resolves the change to fixed object ids
+before reading anything: `--head` becomes its commit id, and the staged index is
+written to a tree wrapped in a snapshot commit whose parent is HEAD. A branch
+that moves, or an index re-staged during review, cannot change what is read.
+Each run writes `.algol/runs/manifest-*.json` with the commit, tree, policy hash,
+and the blob id of every reviewed file. `merge_check.py --latest --commit <merge>`
+exits 3 if the merge changes files the review did not cover or carries different
+bytes for a reviewed file.
+
+### Trusted policy and signed decisions
+
+`--policy-ref REF` reads `.algol/policy.toml` from a git ref, such as the target
+branch, so a change cannot weaken its own review; a policy edited in the change
+still shows as a governance finding. `--require-signed-decisions` (with
+`--enforce`) counts a decision only when the commit that added its line to
+`.algol/events.jsonl` is signed by a key in `.algol/allowed_signers`, read from
+the same ref. `docs/ci/algol-gate.yml` wires these together for GitHub Actions.
+
+### The model command
+
+`--run-policy-review` runs the command with the prompt on stdin, an empty
+temporary working directory, and an environment reduced to PATH, HOME, USER,
+LOGNAME, SHELL, LANG, LC_ALL, LC_CTYPE, TERM and TMPDIR; `--model-env NAME`
+passes more. seclint's secret matches, including private key bodies, are masked
+in the prompt with line numbers kept.
+
 ### Enforcement and self-checks
 
 `--enforce` makes the gate exit 3 unless every recommended engine ran through

@@ -79,25 +79,32 @@ scan. The rules are in
 ## Trust boundary
 
 Algol runs inside the repository it governs. Against a coding agent that can
-write to that repository, its checks detect and advise; they do not enforce.
+write to that repository, a check is only as strong as where it runs.
 
-- An agent with write access can change Algol's code, the policy, the record,
-  and the decision log. The gate flags changes to the policy, the compiled
-  rules, and Claude Code's hook settings as governance findings, routes from a
-  fresh compile of `policy.toml`, and flags decisions that did not go through
-  `decide.py`. An agent that rewrites Algol itself defeats all of these. To
-  enforce, run the gate from a copy of Algol and a policy the agent cannot
-  write, for example in CI on the merge request.
-- `decide.py --by` records the name it is given. It does not authenticate.
-- The gate reviews the snapshot it is pointed at. It does not check that the
-  reviewed snapshot is what merges; a merge check the agent cannot touch has to
-  compare them.
-- `--run-policy-review` sends the full changed files to the model command you
-  name, with your environment. Choose one whose data handling you accept.
-- injectlint and the fenced prompt make prompt injection harder to miss. They
-  do not stop a model that chooses to follow injected text.
-- The Bash guard is advice. Scripts, interpreters and shell variables get past
-  it; filesystem permissions or a sandbox enforce writes.
+- **Run it where the agent cannot write.** `docs/ci/algol-gate.yml` runs a
+  pinned Algol in CI, reads the policy and allowed signers from the target
+  branch with `--policy-ref`, and fails with `--enforce`. Inside the agent's own
+  checkout, the gate still flags changes to the policy, the compiled rules, and
+  Claude Code's settings, and decisions that skipped `decide.py`, but an agent
+  that rewrites Algol itself defeats those local checks.
+- **Decisions are attributable only when signed.** `decide.py --by` records the
+  name it is given. With `--require-signed-decisions`, a decision counts only if
+  the commit that logged it is signed by a key in `.algol/allowed_signers`.
+- **Review binds to fixed objects, and merge has to be checked.** With `--head`
+  or `--staged` the gate pins the change to a commit before reading it and
+  writes a manifest; `merge_check.py` confirms the merged bytes are the reviewed
+  ones. A merge queue's `merge_group` run reviews the exact commit that merges.
+  A working-tree run cannot be pinned.
+- **The model command sees the change, not your environment.** It runs with a
+  short environment allowlist, an empty working directory, and seclint's secret
+  matches masked in the prompt. It still receives the changed files, so choose
+  a command whose data handling you accept.
+- **Prompt injection is flagged, not prevented.** injectlint and the fenced
+  prompt make it harder to miss; neither stops a model that follows injected
+  text.
+- **Writes are enforced by the harness, not by Algol.** The Bash guard is
+  advice. `permissions.py` writes Claude Code permission rules and sandbox
+  paths from the policy, which Claude Code enforces.
 - `--enforce` exits 3 while review work is undone. An imported findings file
   shows only that someone supplied it, not that the review ran.
 

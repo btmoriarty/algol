@@ -71,9 +71,16 @@ import policy_review  # noqa: E402
 import code_review_adapter  # noqa: E402
 import injectlint  # noqa: E402
 import compile_policy  # noqa: E402
+import signatures  # noqa: E402
 
 # How long a model command may take before the gate gives up on it.
 _DEFAULT_MODEL_TIMEOUT = 600
+# Environment variables a model command keeps. Everything else is dropped, so
+# the reviewer does not inherit cloud credentials, tokens, or other secrets from
+# the shell that ran the gate; pass more with --model-env NAME.
+_MODEL_ENV_KEEP = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE",
+                   "TERM", "TMPDIR")
+
 # The largest model answer or imported findings file the gate will read. A
 # model's output is untrusted; an oversized answer is refused, not parsed.
 _MAX_ANSWER_BYTES = 2_000_000
@@ -388,10 +395,17 @@ def _read_capped(path: Path, what: str) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
+def model_env(extra: list[str] | tuple[str, ...] = ()) -> dict[str, str]:
+    """The environment a model command runs with: a short allowlist plus any
+    names the operator passes with --model-env."""
+    keep = set(_MODEL_ENV_KEEP) | set(extra)
+    return {k: v for k, v in os.environ.items() if k in keep}
+
+
 def run_policy_review(root: Path, compiled: Path, paths: list[str], cmd: str,
                       timeout: int, save: bool = True,
                       touched: dict[str, list[tuple[int, int]]] | None = None,
-                      read=None) -> list[dict]:
+                      read=None, env_extra: list[str] | tuple[str, ...] = ()) -> list[dict]:
     """Pipe the policy-review prompt for paths to a model command and return the
     validated findings. `touched` tells the model which lines the change edited;
     `read` supplies the snapshot's text. Raises GateEngineError on any failure."""
@@ -418,8 +432,11 @@ def run_policy_review(root: Path, compiled: Path, paths: list[str], cmd: str,
     try:
         with open(out_path, "xb") as so, tempfile.TemporaryFile() as se:
             try:
-                proc = subprocess.run(argv, input=prompt.encode("utf-8"), stdout=so, stderr=se,
-                                      timeout=timeout, cwd=root)
+                # The command gets the prompt on stdin and nothing else: a scrubbed
+                # environment and an empty working directory, not the repository.
+                with tempfile.TemporaryDirectory(prefix="algol-model-") as workdir:
+                    proc = subprocess.run(argv, input=prompt.encode("utf-8"), stdout=so, stderr=se,
+                                          timeout=timeout, cwd=workdir, env=model_env(env_extra))
             except FileNotFoundError:
                 raise GateEngineError(f"policy-review: command not found: {argv[0]}")
             except subprocess.TimeoutExpired:
@@ -506,17 +523,24 @@ def decision_log_rows(base: Record | None, events_path: Path) -> list[dict]:
     return rows
 
 
-def fresh_compile(compiled: Path) -> tuple[Path | None, list[str]]:
+def fresh_compile(compiled: Path, policy_text: str | None = None) -> tuple[Path | None, list[str]]:
     """Compile .algol/policy.toml into a temporary directory and compare it with
     the compiled artifacts on disk. Returns (fresh_dir, drifted names). The gate
     routes from the fresh compile, so a hand-edited or stale routing.json cannot
     quietly weaken review. Returns (None, []) when there is no policy.toml next to
-    the compiled directory."""
+    the compiled directory. With `policy_text` (the policy read from a trusted
+    git ref), that text is compiled instead of the file on disk."""
     policy = compiled.parent / "policy.toml"
-    if not policy.is_file():
+    if policy_text is None and not policy.is_file():
         return None, []
     tmp = Path(tempfile.mkdtemp(prefix="algol-compiled-"))
     atexit.register(shutil.rmtree, tmp, True)
+    if policy_text is not None:
+        src = tmp / "source"
+        src.mkdir()
+        policy = src / "policy.toml"
+        policy.write_text(policy_text, encoding="utf-8")
+        tmp = tmp / "out"
     try:
         written = compile_policy.compile_policy(policy, tmp)
     except compile_policy.PolicyError as exc:
@@ -526,7 +550,52 @@ def fresh_compile(compiled: Path) -> tuple[Path | None, list[str]]:
     return tmp, drift
 
 
-def enforcement_failures(summary: dict, waived: set[str], rejected: int) -> list[str]:
+def write_manifest(root: Path, read, base: str | None, head: str | None, changed: list[str],
+                   deleted: list[str], summary: dict, compiled: Path, policy_ref: str | None) -> Path:
+    """Write what this run reviewed: the pinned commit and tree, the policy hash,
+    and the blob id of every file read. merge_check.py compares a later merge
+    with it, so bytes that were never reviewed cannot merge unnoticed."""
+    files = {}
+    for rel in _change_paths(changed, root):
+        if head is None:
+            try:
+                data = (root / rel).read_bytes()
+            except OSError:
+                data = None
+        else:
+            text = read(rel)
+            data = None if text is None else text.encode("utf-8")
+            blob = changed_mod.blob_at(root, head, rel)
+            files[rel] = blob
+            continue
+        files[rel] = None if data is None else changed_mod.blob_sha(data)
+    try:
+        catalog = json.loads((compiled / "catalog.json").read_text(encoding="utf-8"))
+        policy_sha = catalog.get("source_policy_sha256")
+    except (OSError, json.JSONDecodeError):
+        policy_sha = None
+    manifest = {
+        "manifest": 1,
+        "snapshot": summary.get("snapshot"),
+        "base": base,
+        "head": head,
+        "tree": changed_mod.tree_of(root, head) if head else None,
+        "policy_sha256": policy_sha,
+        "policy_ref": policy_ref,
+        "files": files,
+        "deleted": sorted(_change_paths(deleted, root)),
+        "engines_run": summary.get("engines_run", {}),
+        "new_signal": len(summary.get("new_signal", [])),
+        "still_open": len(summary.get("still_open", [])),
+    }
+    path = _run_path(root, "manifest").with_suffix(".json")
+    with open(path, "x", encoding="utf-8") as fh:
+        fh.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    return path
+
+
+def enforcement_failures(summary: dict, waived: set[str], rejected: int,
+                         unsigned: list[str] | None = None) -> list[str]:
     """What --enforce refuses to call done: a recommended engine that did not run
     through the gate and was not waived, a file that could not be read, a model
     answer whose evidence was rejected, and a signal finding with no decision."""
@@ -550,6 +619,9 @@ def enforcement_failures(summary: dict, waived: set[str], rejected: int) -> list
     undecided = len(summary.get("new_signal", [])) + len(summary.get("still_open", []))
     if undecided:
         out.append(f"{undecided} finding(s) need a decision (decide.py set <id> ...)")
+    if unsigned:
+        out.append(f"{len(unsigned)} decision(s) are not in a commit signed by an allowed signer: "
+                   + ", ".join(unsigned[:10]) + (" ..." if len(unsigned) > 10 else ""))
     return out
 
 
@@ -589,6 +661,15 @@ def main(argv: list[str] | None = None) -> int:
                         help=f"seconds to wait for --run-policy-review (default {_DEFAULT_MODEL_TIMEOUT})")
     parser.add_argument("--code-review-output", type=Path, default=None, metavar="FILE",
                         help="ingest the findings a /code-review or ultra run reported (JSON)")
+    parser.add_argument("--policy-ref", default=None, metavar="REF",
+                        help="read .algol/policy.toml (and allowed_signers) from this git ref, such as "
+                             "origin/main, instead of the working tree, so the change cannot weaken its own review")
+    parser.add_argument("--require-signed-decisions", action="store_true",
+                        help="with --enforce, count a decision only if the commit that logged it in "
+                             "events.jsonl is signed by a key in .algol/allowed_signers")
+    parser.add_argument("--model-env", action="append", default=[], metavar="NAME",
+                        help="pass this environment variable to the model command (repeatable); "
+                             "all others except a short allowlist are dropped")
     parser.add_argument("--enforce", action="store_true",
                         help=f"exit {ENFORCE_FAILED} unless every recommended engine ran, every file was read, "
                              "no model evidence was rejected, and every signal finding has a decision")
@@ -597,16 +678,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--code-review-engine", choices=code_review_adapter.ENGINES, default="code-review",
                         help="which engine produced --code-review-output (default: code-review)")
     args = parser.parse_args(argv)
+    on_disk = args.compiled
+    root = args.root if args.root is not None else on_disk.resolve().parent.parent
 
+    policy_text = None
+    if args.policy_ref is not None:
+        rel_policy = repo_relative(on_disk.parent / "policy.toml", root) or ".algol/policy.toml"
+        proc = subprocess.run(["git", "-C", str(root), "show", f"{args.policy_ref}:./{rel_policy}"],
+                              capture_output=True)
+        if proc.returncode != 0:
+            print(f"gate: no {rel_policy} at {args.policy_ref}: {proc.stderr.decode(errors='replace').strip()}",
+                  file=sys.stderr)
+            return 2
+        policy_text = proc.stdout.decode("utf-8", "replace")
+        print(f"gate: routing from the policy at {args.policy_ref}, not the working tree", file=sys.stderr)
     try:
-        fresh, drift = fresh_compile(args.compiled)
+        fresh, drift = fresh_compile(args.compiled, policy_text)
     except GateEngineError as exc:
         print(f"gate: {exc}", file=sys.stderr)
         return 2
     if drift:
-        print(f"gate: compiled artifacts differ from policy.toml ({', '.join(drift)}); "
-              "routing from a fresh compile of policy.toml instead", file=sys.stderr)
-    on_disk = args.compiled
+        source = f"the policy at {args.policy_ref}" if policy_text is not None else "policy.toml"
+        print(f"gate: compiled artifacts differ from {source} ({', '.join(drift)}); "
+              f"routing from a fresh compile of {source} instead", file=sys.stderr)
     if fresh is not None:
         args.compiled = fresh
     routing_path = args.compiled / "routing.json"
@@ -617,8 +711,6 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     routing = json.loads(routing_path.read_text(encoding="utf-8"))
     scanner = json.loads(scanner_path.read_text(encoding="utf-8"))
-
-    root = args.root if args.root is not None else on_disk.resolve().parent.parent
     # The record lives with the project, not wherever the gate was run from, so
     # running from a subdirectory never starts a fresh record and loses decisions.
     record_path = args.record if args.record is not None else root / ".algol" / "record.json"
@@ -634,6 +726,11 @@ def main(argv: list[str] | None = None) -> int:
         changed = [ln.strip() for ln in args.changed_from.read_text(encoding="utf-8").splitlines() if ln.strip()]
     elif args.staged or args.base:
         try:
+            # Pin the change to fixed object ids first, so nothing read later can
+            # move: a branch tip or a re-staged index is resolved exactly once.
+            args.base, args.head, pinned_label = changed_mod.pin_snapshot(
+                root, args.base, args.head, args.staged)
+            args.staged = False
             changed = changed_mod.changed_files(root, args.base, args.head, args.staged)
         except RuntimeError as exc:
             print(f"gate: {exc}", file=sys.stderr)
@@ -652,6 +749,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"gate: {exc}", file=sys.stderr)
             return 2
         read = changed_mod.snapshot_reader(root, args.head, args.staged)
+        read.snapshot = pinned_label
     else:
         read = _worktree_reader(root)
 
@@ -664,7 +762,12 @@ def main(argv: list[str] | None = None) -> int:
     in_change = set(_change_paths(changed, root))
 
     def read_in_change(rel: str):
-        return read(rel) if rel in in_change else None
+        """The text a model sees for a file in this change, with seclint's secret
+        matches masked. Anchoring compares against the same masked text."""
+        if rel not in in_change:
+            return None
+        text = read(rel)
+        return None if text is None else policy_review.mask_secrets(text)
 
     # Engines the gate was asked to fold in. Any failure stops before the write.
     engine_rows: dict[str, list[dict]] = {}
@@ -690,7 +793,7 @@ def main(argv: list[str] | None = None) -> int:
                     root, args.compiled, paths, args.run_policy_review, args.model_timeout,
                     save=not args.dry_run,
                     touched={p: touched.get(p, []) for p in paths} if touched is not None else None,
-                    read=read)
+                    read=read_in_change, env_extra=args.model_env)
                 engine_rows["policy-review"], rejected = _policy_rows(findings, touched, read_in_change)
         elif args.policy_review_output is not None:
             if not args.policy_review_output.is_file():
@@ -736,11 +839,29 @@ def main(argv: list[str] | None = None) -> int:
     ctx = {"tools": str(Path(__file__).resolve().parent),
            "compiled": str(on_disk), "root": str(root)}
     _print_summary(summary, record, out, wrote=not args.dry_run, ctx=ctx, show_floor=args.show_floor)
+
+    unsigned: list[str] = []
+    if args.require_signed_decisions:
+        try:
+            signers = signatures.allowed_signers(root, args.policy_ref)
+            unsigned = signatures.unsigned_decisions(record, root, signers, args.head)
+        except signatures.SignatureError as exc:
+            print(f"gate: {exc}", file=sys.stderr)
+            return 2
+        if args.policy_ref is None:
+            print("gate: allowed_signers was read from the working tree; pass --policy-ref so the "
+                  "change cannot add its own signer", file=sys.stderr)
+
+    if not args.dry_run:
+        manifest = write_manifest(root, read, args.base, args.head, changed, deleted, summary,
+                                  fresh or on_disk, args.policy_ref)
+        print(f"gate: manifest written to {manifest}", file=sys.stderr)
+
     if args.enforce:
         waived = set(args.waive)
         for w in sorted(waived):
             print(f"gate: enforce: {w} waived by the operator for this run", file=sys.stderr)
-        failures = enforcement_failures(summary, waived, rejected)
+        failures = enforcement_failures(summary, waived, rejected, unsigned)
         if failures:
             for msg in failures:
                 print(f"gate: enforce: FAIL: {msg}", file=sys.stderr)

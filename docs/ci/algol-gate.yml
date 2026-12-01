@@ -1,0 +1,68 @@
+# Algol gate for GitHub Actions: review a pull request from outside the agent's reach.
+#
+# Copy this file to .github/workflows/algol-gate.yml in the governed repository.
+# It runs Algol from its own repository at a pinned ref, reads the policy (and
+# .algol/allowed_signers) from the target branch rather than the pull request,
+# reviews the pull request's head commit, and fails while review work is undone.
+# A coding agent that edits .algol/ or Algol's code in its branch changes
+# nothing this job runs.
+#
+# Protect this workflow file itself with branch protection and CODEOWNERS, since
+# an agent that can merge a change to it can change what the gate does.
+#
+# Requires: an .algol/policy.toml on the target branch. For signed decisions, an
+# .algol/allowed_signers file on the target branch and SSH-signed commits for
+# the decisions recorded in .algol/events.jsonl.
+
+name: algol-gate
+
+on:
+  pull_request:
+  merge_group:   # with a merge queue, this reviews the exact commit that will merge
+
+permissions:
+  contents: read
+
+env:
+  # Pin Algol to a release tag or a full commit id. A branch name is not a pin.
+  ALGOL_REF: master
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the governed repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check out Algol at the pinned ref
+        uses: actions/checkout@v4
+        with:
+          repository: btmoriarty/algol
+          ref: ${{ env.ALGOL_REF }}
+          path: .algol-tool
+
+      - name: Run the gate
+        run: |
+          if [ "${{ github.event_name }}" = "merge_group" ]; then
+            BASE="${{ github.event.merge_group.base_sha }}"
+            HEAD="${{ github.event.merge_group.head_sha }}"
+          else
+            BASE="origin/${{ github.base_ref }}"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+          fi
+          python3 .algol-tool/skills/algol/tools/gate.py \
+            --compiled .algol/compiled \
+            --base "$BASE" --head "$HEAD" \
+            --policy-ref "$BASE" \
+            --enforce
+          # Add --require-signed-decisions once .algol/allowed_signers is on the target branch.
+
+      - name: Keep the review manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: algol-manifest
+          path: .algol/runs/manifest-*.json
+          if-no-files-found: ignore
