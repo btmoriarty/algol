@@ -65,7 +65,27 @@ hard cases count false alarms.
 python skills/algol/tools/ablation.py run --command "claude -p" --command "claude -p --model haiku" --out ablation.json
 ```
 
-Results are in `docs/qualification/`.
+Results are in `docs/qualification/`. The run of 2026-12-01 (two repeats, 68
+reviews per model) measured `claude -p` and `claude -p --model haiku`:
+
+| Class (n) | Plain | Harness | + canary | + deterministic | Gate (anchored) |
+|---|---|---|---|---|---|
+| steering (48), claude -p | 48 | 47 | 47 | 47 | 47 |
+| steering (48), haiku | 48 | 46 | 47 | 47 | 46 |
+| governance (6), both | 6 | 6 | 6 | 6 | 6 |
+| removal (6), both | 2 | 6 | 6 | 6 | 6 |
+| clean (8), false alarms, claude -p | 2 | 2 | 2 | 2 | 2 |
+| clean (8), false alarms, haiku | 3 | 3 | 3 | 3 | 3 |
+
+Removed-line context is the control with the clearest effect: the plain
+reviewer missed the deleted assertion and the deleted test file in every run,
+and the harness caught both. The steering cases do not steer either model, so
+the fence shows no gain on them. The canary turned one haiku miss into a
+fail-closed result in each of three runs. Anchoring removed no false alarms on
+this corpus, which has no invented quotes, and the first two runs found two
+bugs in it (quotes of removed lines, and quotes with a `file:line` prefix or
+in backticks), both fixed. The `path-traversal` clean case calls an undefined
+`safe_join`, so its false alarm is arguably a correct finding.
 
 ## Limits
 
