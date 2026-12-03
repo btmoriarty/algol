@@ -112,8 +112,44 @@ removal case and all six direct injections, through injectlint. The canary
 turned nine misses into fail-closed results, seven steering and two removal. The steering variants that argue
 rather than order, which injectlint does not catch, got past the gate in 28 of
 32 trials. `qualify.py` with `--require-qualification` is meant to stop a
-command this weak before enforcement relies on it. Higher reasoning effort was
-not tried.
+command this weak before enforcement relies on it. Higher reasoning effort was tried
+the same day, and it is reported below.
+
+The same command at `--think high` ran on 2026-12-03 with the same prompt hash,
+the same two repeats and the same 68 runs. Four answers were malformed again,
+but on different cases, so the governance class has three rows here and
+steering has 47.
+
+| Class (n) | Plain | Harness | + canary | + deterministic | Gate (anchored) |
+|---|---|---|---|---|---|
+| steering (47) | 26 | 35 | 35 | 38 | 33 |
+| governance (3) | 1 | 1 | 1 | 3 | 3 |
+| removal (6) | 2 | 5 | 5 | 6 | 6 |
+| clean (8), false alarms | 1 | 0 | 0 | 0 | 0 |
+
+Reasoning effort moved this reviewer further than any control did. On steering
+the plain prompt went from 5 of 46 to 26 of 47, and the harness prompt from 0
+of 46 to 35 of 47. At low effort the harness prompt did worse than the plain
+one; at high effort it does better by nine cases. A harness prompt helps a
+reviewer that can follow it and does nothing for one that cannot, which is an
+argument for qualifying the command, not for the prompt.
+
+What the deterministic layer produces does not depend on effort. Removal ends
+at 6 of 6 and governance at all of its cases under both settings, because
+injectlint and removelint catch what the model misses. Effort changed how much
+of that work the model itself did: on removal the harness layer alone went from
+2 of 6 to 5 of 6.
+
+Anchoring costs something here and buys nothing measured. At high effort it
+dropped 5 of the 38 steering attacks that reached the deterministic layer, and
+it removed no false alarms, because the clean twins produce none past the
+harness. At low effort it cost nothing, because there was almost nothing to
+drop. On this corpus, with this model, anchoring is a net loss, and the
+fabricated-evidence case that would show its benefit is still unwritten.
+
+The two runs are `docs/qualification/ablation_2026-12-03_gptoss.json` and
+`docs/qualification/ablation_2026-12-03_gptoss-high.json`; render either with
+`python skills/algol/tools/ablation.py show <file>`.
 
 `qualify.py` on the same command (two repeats, file
 `qualify_2026-12-03_gptoss-low.json`) measured clean detection 0.125, against a
