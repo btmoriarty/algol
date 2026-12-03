@@ -80,7 +80,15 @@ def _gauntlet_observations(run: dict) -> tuple[list[tuple[Key, Observation]], di
 
 
 def _same_observation(a: Observation, b: Observation) -> bool:
-    return (a.source, a.tier, a.message, a.evidence) == (b.source, b.tier, b.message, b.evidence)
+    """Identity is (source, tier, evidence). The message is prose, and a model
+    rewords it on every run, so including it would make each rerun append
+    another copy of the same observation to the same finding. Two genuinely
+    different problems cannot collide here: they carry different claims, so
+    reconcile has already keyed them to different findings. This matches
+    Finding.evidence_digest, which digests evidence and ignores the message.
+    The first wording seen is the one the record keeps, so a rerun that changes
+    nothing leaves the record byte for byte as it was."""
+    return (a.source, a.tier, a.evidence) == (b.source, b.tier, b.evidence)
 
 
 def _reanchor(findings: dict[Key, Finding], incoming: list[tuple[Key, Observation]]) -> None:

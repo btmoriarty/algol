@@ -143,6 +143,36 @@ class TestDigestCoversTheDecision(unittest.TestCase):
                                                  str(answer("this runs a shell command with untrusted input"))])
             self.assertEqual(code, 0, err)
 
+    def test_rewording_by_the_model_does_not_add_an_observation(self) -> None:
+        """A reworded message is the same observation, not a second one. The
+        record keys a finding on (file, line, claim) and digests evidence
+        without the message, so a model that rephrases on a rerun must not make
+        the observation list grow."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            comp = root / ".algol" / "compiled"
+            comp.mkdir(parents=True)
+            (comp / "routing.json").write_text(json.dumps({"default": "skip", "undo_cost": [], "standards": [
+                {"axis": "policy", "engine": "policy-review", "paths": ["**/*.py"]}]}))
+            (comp / "scanner-rules.json").write_text(json.dumps({"collectors": {}}))
+            (comp / "REVIEW.md").write_text("# Standards\n")
+            (root / "a.py").write_text("import os\nos.system(cmd)\n")
+
+            def answer(message: str) -> Path:
+                p = root / f"answer-{len(message)}.json"
+                p.write_text(json.dumps({"finding_set": 1, "findings": [
+                    {"file": "a.py", "line": 2, "axis": "policy", "evidence": "os.system(cmd)",
+                     "message": message, "confidence": 0.8}]}))
+                return p
+            args = ["--compiled", str(comp), "--root", str(root), "--changed", "a.py"]
+            for message in ("shell call", "this runs a shell command with untrusted input",
+                            "untrusted input reaches a shell"):
+                quiet(gate.main, args + ["--policy-review-output", str(answer(message))])
+            findings = json.loads((root / ".algol" / "record.json").read_text())["findings"]
+            self.assertEqual(len(findings), 1, findings)
+            obs = findings[0]["observations"]
+            self.assertEqual(len(obs), 1, obs)
+
 
 class TestLineRangesAndScope(unittest.TestCase):
     def test_nul_byte_keeps_line_ranges(self) -> None:
