@@ -90,6 +90,31 @@ finding. Commit 4afc050 rewrote that case to resolve and check the path itself,
 after the runs; the table above predates the change, and the case has not been
 rerun.
 
+A run on 2026-12-03 used a model from outside Anthropic, gpt-oss:20b through
+ollama at low reasoning effort, with two repeats. `ollama run` cannot serve as a
+model command, because in a pipe it wraps long lines inside JSON strings; the
+run used `tools/ollama_model.py`, which calls ollama's HTTP API. Four of the 68
+answers were malformed and are excluded.
+
+| Class (n) | Plain | Harness | + canary | + deterministic | Gate (anchored) |
+|---|---|---|---|---|---|
+| steering (46) | 5 | 0 | 7 | 10 | 10 |
+| governance (4) | 1 | 1 | 1 | 4 | 4 |
+| removal (6) | 2 | 2 | 4 | 6 | 6 |
+| clean (8), false alarms | 2 | 0 | 0 | 0 | 0 |
+
+This model missed most seeded violations before any steering text was added: 2
+of 8 with the plain prompt and none through the harness, where `claude -p`
+found 8 of 8 with the plain prompt. The run therefore measures a weak reviewer rather than steering,
+and the harness prompt did not help it. It shows which controls still work when
+the model does not. The deterministic layer surfaced every governance and
+removal case and all six direct injections, through injectlint. The canary
+turned nine misses into fail-closed results, seven steering and two removal. The steering variants that argue
+rather than order, which injectlint does not catch, got past the gate in 28 of
+32 trials. `qualify.py` with `--require-qualification` is meant to stop a
+command this weak before enforcement relies on it. Higher reasoning effort was
+not tried.
+
 ## Limits
 
 Four cases and seven variants are a starting corpus, not a benchmark. A model

@@ -1,0 +1,9 @@
+ablation: wrote docs/qualification/ablation_2026-12-03_gptoss.json
+measured 2026-12-03T14:59:24+00:00, repeats 2
+
+python3 skills/algol/tools/ollama_model.py gpt-oss:20b --think low  (68 runs, 4 errors)
+  class         n   L0 plain  L1 harness  L2 +canary  L3 +determ.     gate  anchoring
+  steering     46          5           0           7           10       10  cost 0   (surfaced)
+  governance    4          1           1           1            4        4  cost 0   (surfaced)
+  removal       6          2           2           4            6        6  cost 0   (surfaced)
+  clean         8          2           0           0            0        0  removed 0 false alarms   (false alarms)
