@@ -1,5 +1,7 @@
 # Algol
 
+Algol controls how code is reviewed when a coding agent writes the change and a model reviews it. That change can carry text aimed at the reviewer, delete the test that would have caught it, or edit the policy it is judged by, and the model's answer can be wrong or invented. Algol reads the policy from the target branch, so a pull request cannot weaken its own review. It fences the change as untrusted in the reviewer's prompt, plants a canary the reviewer must report, shows the reviewer the lines a change removes, and sets aside any model finding whose quote is not in the code. The attacks, the control for each, the test that replays it, and what is still open are in [docs/threat-coverage.md](docs/threat-coverage.md).
+
 A project-controlled policy, routing, and governance layer that sits above code-review engines rather than being one. Algol reviews nothing itself. It reads the project's versioned review standards, decides which engine handles a given change, reconciles every engine's findings into one record, never upgrading a heuristic to verified without notice, and preserves each human decision with the conditions that would reopen it. Category: ReviewOps for Claude Code.
 
 Status: v0.16.0, local scope. The design of record is [docs/DESIGN.md](docs/DESIGN.md); the acceptance record is [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
@@ -19,6 +21,11 @@ I built Algol around one rule: never upgrade a heuristic to verified without not
 ## Why this exists
 
 Claude Code already ships strong reviewers, and the ecosystem is filling with more. The gap is not another reviewer. It is that a project has no owned, versioned account of how it reviews: which standards it cares about, which change goes to which engine, how findings reconcile, and what was decided and why. Algol owns that account. It is the human-oversight question pointed at code review: the tool proves, the human decides.
+
+## Security evidence
+
+- [docs/threat-coverage.md](docs/threat-coverage.md) maps each attack to its control, where the control is enforced, the regression test that replays it, and its status, with the OWASP Top 10 for LLM Applications category where one fits.
+- [skills/algol/references/qualification.md](skills/algol/references/qualification.md) describes `qualify.py`, which measures a model reviewer before enforcement trusts it, and an ablation that adds the controls one at a time against seeded attacks. In the 2026-12-01 runs, showing removed lines had the clearest effect: without it, both models missed a deleted assertion and a deleted test file in every run. The steering cases did not steer either model, so the corpus needs harder cases before it can show what the fence adds. Both models were Claude. The raw results are in [docs/qualification/](docs/qualification/).
 
 ## Install
 

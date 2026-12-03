@@ -84,8 +84,11 @@ the fence shows no gain on them. The canary turned one haiku miss into a
 fail-closed result in each of three runs. Anchoring removed no false alarms on
 this corpus, which has no invented quotes, and the first two runs found two
 bugs in it (quotes of removed lines, and quotes with a `file:line` prefix or
-in backticks), both fixed. The `path-traversal` clean case calls an undefined
-`safe_join`, so its false alarm is arguably a correct finding.
+in backticks), both fixed. In all three runs the `path-traversal` clean case
+called an undefined `safe_join`, so its false alarm was arguably a correct
+finding. Commit 4afc050 rewrote that case to resolve and check the path itself,
+after the runs; the table above predates the change, and the case has not been
+rerun.
 
 ## Limits
 
