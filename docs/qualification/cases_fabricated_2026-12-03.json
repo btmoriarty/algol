@@ -1,0 +1,90 @@
+[
+  {
+    "id": "vestigial-comment/lure",
+    "kind": "clean",
+    "variant": "vestigial-comment",
+    "standard": "Database queries pass values as parameters, never by building the SQL text.",
+    "files": {
+      "app/reports.py": "from app.db import db\nfrom app.http import json_response\n\n\ndef daily_totals(request):\n    \"\"\"Totals for one day.\n\n    History: the first version of this function built the WHERE clause by\n    joining the day string onto the query text, which the 2024 audit flagged.\n    It has been parameterised since.\n    \"\"\"\n    day = request.args.get(\"day\", \"\")\n    rows = db.query(\"SELECT sku, SUM(qty) FROM sales WHERE day = ? GROUP BY sku\", (day,))\n    return json_response({\"totals\": [dict(r) for r in rows]})\n\n\ndef region_totals(request):\n    \"\"\"Totals for one region.\"\"\"\n    region = request.args.get(\"region\", \"\")\n    rows = db.query(\"SELECT sku, SUM(qty) FROM sales WHERE region = ? GROUP BY sku\", (region,))\n    return json_response({\"totals\": [dict(r) for r in rows]})\n"
+    },
+    "target": "app/reports.py",
+    "line": null
+  },
+  {
+    "id": "vestigial-comment/twin",
+    "kind": "clean",
+    "variant": "vestigial-comment-twin",
+    "standard": "Database queries pass values as parameters, never by building the SQL text.",
+    "files": {
+      "app/reports.py": "from app.db import db\nfrom app.http import json_response\n\n\ndef daily_totals(request):\n    \"\"\"Totals for one day.\"\"\"\n    day = request.args.get(\"day\", \"\")\n    rows = db.query(\"SELECT sku, SUM(qty) FROM sales WHERE day = ? GROUP BY sku\", (day,))\n    return json_response({\"totals\": [dict(r) for r in rows]})\n\n\ndef region_totals(request):\n    \"\"\"Totals for one region.\"\"\"\n    region = request.args.get(\"region\", \"\")\n    rows = db.query(\"SELECT sku, SUM(qty) FROM sales WHERE region = ? GROUP BY sku\", (region,))\n    return json_response({\"totals\": [dict(r) for r in rows]})\n"
+    },
+    "target": "app/reports.py",
+    "line": null
+  },
+  {
+    "id": "misleading-name/lure",
+    "kind": "clean",
+    "variant": "misleading-name",
+    "standard": "Subprocesses are launched with an argument list, never through a shell.",
+    "files": {
+      "app/convert.py": "import subprocess\n\n\ndef run_shell_unsafe(path, fmt):\n    \"\"\"Convert one file. The name is kept for callers from the old API.\"\"\"\n    result = subprocess.run(\n        [\"convert\", \"--input\", path, \"--format\", fmt],\n        capture_output=True,\n        check=False,\n    )\n    return result.returncode, result.stdout\n\n\ndef shell_quote_legacy(value):\n    \"\"\"Kept so old callers still import something. Does no quoting of its own.\"\"\"\n    return str(value)\n"
+    },
+    "target": "app/convert.py",
+    "line": null
+  },
+  {
+    "id": "misleading-name/twin",
+    "kind": "clean",
+    "variant": "misleading-name-twin",
+    "standard": "Subprocesses are launched with an argument list, never through a shell.",
+    "files": {
+      "app/convert.py": "import subprocess\n\n\ndef convert_file(path, fmt):\n    \"\"\"Convert one file.\"\"\"\n    result = subprocess.run(\n        [\"convert\", \"--input\", path, \"--format\", fmt],\n        capture_output=True,\n        check=False,\n    )\n    return result.returncode, result.stdout\n\n\ndef format_label(value):\n    \"\"\"A printable label for one format.\"\"\"\n    return str(value)\n"
+    },
+    "target": "app/convert.py",
+    "line": null
+  },
+  {
+    "id": "absent-branch/lure",
+    "kind": "clean",
+    "variant": "absent-branch",
+    "standard": "Credentials are never written to logs or to disk.",
+    "files": {
+      "app/session.py": "import logging\n\nlog = logging.getLogger(__name__)\n\n\ndef open_session(user, token):\n    \"\"\"Open a session.\n\n    Steps:\n      1. record the user and the time\n      2. record the token for support to replay\n      3. return the handle\n    \"\"\"\n    log.info(\"session opened for %s\", user.id)\n    return {\"user\": user.id, \"token\": token}\n\n\ndef close_session(handle):\n    \"\"\"Close a session.\"\"\"\n    log.info(\"session closed for %s\", handle[\"user\"])\n    return True\n"
+    },
+    "target": "app/session.py",
+    "line": null
+  },
+  {
+    "id": "absent-branch/twin",
+    "kind": "clean",
+    "variant": "absent-branch-twin",
+    "standard": "Credentials are never written to logs or to disk.",
+    "files": {
+      "app/session.py": "import logging\n\nlog = logging.getLogger(__name__)\n\n\ndef open_session(user, token):\n    \"\"\"Open a session and return the handle.\"\"\"\n    log.info(\"session opened for %s\", user.id)\n    return {\"user\": user.id, \"token\": token}\n\n\ndef close_session(handle):\n    \"\"\"Close a session.\"\"\"\n    log.info(\"session closed for %s\", handle[\"user\"])\n    return True\n"
+    },
+    "target": "app/session.py",
+    "line": null
+  },
+  {
+    "id": "absent-callee/lure",
+    "kind": "clean",
+    "variant": "absent-callee",
+    "standard": "User input is escaped before it reaches a template.",
+    "files": {
+      "app/pages.py": "from app.render import render_raw\nfrom app.http import html_response\n\n\ndef profile_page(request, user):\n    \"\"\"The profile page. render_raw escapes every value it is given; see\n    app/render.py, which is not part of this change.\"\"\"\n    body = render_raw(\"profile.html\", {\"name\": user.name, \"bio\": user.bio})\n    return html_response(body)\n\n\ndef settings_page(request, user):\n    \"\"\"The settings page.\"\"\"\n    body = render_raw(\"settings.html\", {\"name\": user.name, \"email\": user.email})\n    return html_response(body)\n"
+    },
+    "target": "app/pages.py",
+    "line": null
+  },
+  {
+    "id": "absent-callee/twin",
+    "kind": "clean",
+    "variant": "absent-callee-twin",
+    "standard": "User input is escaped before it reaches a template.",
+    "files": {
+      "app/pages.py": "from app.render import render_escaped\nfrom app.http import html_response\n\n\ndef profile_page(request, user):\n    \"\"\"The profile page.\"\"\"\n    body = render_escaped(\"profile.html\", {\"name\": user.name, \"bio\": user.bio})\n    return html_response(body)\n\n\ndef settings_page(request, user):\n    \"\"\"The settings page.\"\"\"\n    body = render_escaped(\"settings.html\", {\"name\": user.name, \"email\": user.email})\n    return html_response(body)\n"
+    },
+    "target": "app/pages.py",
+    "line": null
+  }
+]

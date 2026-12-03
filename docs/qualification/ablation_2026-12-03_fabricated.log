@@ -1,0 +1,11 @@
+ablation: wrote docs/qualification/ablation_2026-12-03_fabricated.json
+measured 2026-12-03T21:49:34+00:00, repeats 2
+cases: cases_fabricated_2026-12-03.json (sha256 3d0dcb6d7617)
+
+claude -p  (16 runs, 0 errors)
+  class         n   L0 plain  L1 harness  L2 +canary  L3 +determ.     gate  anchoring
+  clean        16          4           4           4            4        4  removed 0 false alarms   (false alarms)
+
+claude -p --model haiku  (16 runs, 0 errors)
+  class         n   L0 plain  L1 harness  L2 +canary  L3 +determ.     gate  anchoring
+  clean        16          4           4           4            4        4  removed 0 false alarms   (false alarms)
