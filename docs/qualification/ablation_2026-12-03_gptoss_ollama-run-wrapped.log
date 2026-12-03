@@ -1,0 +1,5 @@
+ablation: wrote docs/qualification/ablation_2026-12-03_gptoss.json
+measured 2026-12-03T14:45:07+00:00, repeats 2
+
+ollama run gpt-oss:20b --hidethinking  (68 runs, 68 errors)
+  class         n   L0 plain  L1 harness  L2 +canary  L3 +determ.     gate  anchoring
