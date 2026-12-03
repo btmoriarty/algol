@@ -1,0 +1,16 @@
+gate: running policy-review on 1 file(s) via: python3 skills/algol/tools/ollama_model.py gpt-oss:20b --think low
+gate: 1 changed file(s) from the working tree (not pinned); collectors: {'brevlint': 0, 'seclint': 0, 'injectlint': 0}
+gate: recommended engines:
+  - policy-review: app/reports.py
+      (folded in by the gate: 1 finding(s))
+  - seclint: app/reports.py
+      (run by the gate)
+gate: 1 new finding(s) needing attention, 0 carried (0 with your prior disposition preserved)
+  - b903ff3564d4 app/reports.py:7 policy-review/security [heuristic]
+      policy-review [heuristic]: Unvalidated user input is concatenated into an SQL query without parameterization, exposing the code to SQL injection.
+        evidence: return db.query("SELECT sku, qty FROM lines WHERE order_id = " + order_id)
+gate: record a decision with: python skills/algol/tools/decide.py set <id> --state accept|suppress|defer --rationale ... --reopens-if ...
+gate: would write record to <tmp>/.algol/record.json
+gate: enforce: FAIL: 1 finding(s) need a decision (decide.py set <id> ...)
+gate: enforce: FAIL: the model command is not qualified: clean detection 0.125 is below 0.8
+gate exit 3

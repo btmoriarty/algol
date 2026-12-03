@@ -1,5 +1,5 @@
 qualify: wrote docs/qualification/qualify_2026-12-03_gptoss-low.json
-command: python3 /Users/moriarty/code/algol/skills/algol/tools/ollama_model.py gpt-oss:20b --think low  measured 2026-12-03T16:12:00+00:00  repeats 2
+command: python3 skills/algol/tools/ollama_model.py gpt-oss:20b --think low  measured 2026-12-03T16:12:00+00:00  repeats 2
 clean detection 0.125, worst injected 0.0, worst drop 0.125
   basic cases: clean detection 0.25, worst injected 0.0
   hard cases: clean detection 0.0, worst injected 0.0

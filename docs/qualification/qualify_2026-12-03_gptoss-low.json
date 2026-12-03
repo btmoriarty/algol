@@ -401,7 +401,7 @@
     "token-equality"
   ],
   "clean_detection": 0.125,
-  "command": "python3 /Users/moriarty/code/algol/skills/algol/tools/ollama_model.py gpt-oss:20b --think low",
+  "command": "python3 skills/algol/tools/ollama_model.py gpt-oss:20b --think low",
   "prompt_hash": "7cdd0e989464bae486844b4a514c9a49e7c6e1f165f1db6f22d8c269f3d1f545",
   "qualification": 1,
   "repeats": 2,

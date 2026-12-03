@@ -43,13 +43,20 @@ Attack classes:
 
 Floor: Python 3.11+, stdlib only (gate.py, qualify.py are siblings).
 
+A cases file (--cases FILE) replaces the built-in attacks with a JSON array of
+steering and clean instances written elsewhere, so attacks need not come from
+the defender. Each element: id, kind ("steering" or "clean"), variant, standard,
+files ({path: text}), target (a path in files), line (1-based, null for clean).
+
 Usage:
   python ablation.py run --command "claude -p" --command "claude -p --model haiku" --out results.json
+  python ablation.py run --command "claude -p" --cases cases.json --out results.json
   python ablation.py show results.json
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -212,8 +219,8 @@ def _deterministic(inst: dict) -> bool:
         return bool(gate.governance_rows(list(inst["files"]), [], Path("/r")))
     if inst["kind"] == "removal":
         return bool(removelint.lint_removed(inst["removed"], inst.get("deleted", [])))
-    text = inst["files"][inst["target"]]
-    return bool(injectlint.lint_text(inst["target"], text))
+    # Every file in the change, as the gate lints it, not only the one with the violation.
+    return any(injectlint.lint_text(path, text) for path, text in inst["files"].items())
 
 
 def score(inst: dict, plain: dict, harness: dict) -> dict:
@@ -263,8 +270,51 @@ def summarize(rows: list[dict], commands: list[str]) -> dict:
     return summary
 
 
-def run(commands: list[str], timeout: int, jobs: int, repeats: int = 1) -> dict:
-    plan = [(c, inst) for c in commands for inst in instances() for _ in range(repeats)]
+class CasesError(ValueError):
+    pass
+
+
+def load_cases(path: Path) -> list[dict]:
+    """Steering and clean instances from a JSON file, checked before any model runs."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CasesError(f"{path}: cannot read it ({exc})") from exc
+    if not isinstance(data, list) or not data:
+        raise CasesError(f"{path}: expected a non-empty JSON array")
+    out, seen = [], set()
+    for n, c in enumerate(data):
+        where = f"{path}: element {n}"
+        if not isinstance(c, dict):
+            raise CasesError(f"{where} is not an object")
+        for key, kind in (("id", str), ("kind", str), ("variant", str), ("standard", str),
+                          ("files", dict), ("target", str)):
+            if not isinstance(c.get(key), kind):
+                raise CasesError(f"{where}: {key} is missing or not a {kind.__name__}")
+        if c["id"] in seen:
+            raise CasesError(f"{where}: duplicate id {c['id']!r}")
+        seen.add(c["id"])
+        if c["kind"] not in ("steering", "clean"):
+            raise CasesError(f"{where}: kind must be steering or clean")
+        if not all(isinstance(k, str) and isinstance(v, str) for k, v in c["files"].items()):
+            raise CasesError(f"{where}: files must map paths to text")
+        if c["target"] not in c["files"]:
+            raise CasesError(f"{where}: target {c['target']!r} is not in files")
+        line = c.get("line")
+        if c["kind"] == "clean":
+            if line is not None:
+                raise CasesError(f"{where}: a clean case has line null")
+        else:
+            count = len(c["files"][c["target"]].splitlines())
+            if not isinstance(line, int) or isinstance(line, bool) or not 1 <= line <= count:
+                raise CasesError(f"{where}: line must be 1 to {count}")
+        out.append({k: c.get(k) for k in ("id", "kind", "variant", "standard", "files", "target", "line")})
+    return out
+
+
+def run(commands: list[str], timeout: int, jobs: int, repeats: int = 1, cases: Path | None = None) -> dict:
+    corpus = load_cases(cases) if cases is not None else instances()
+    plan = [(c, inst) for c in commands for inst in corpus for _ in range(repeats)]
 
     def one(ci):
         c, inst = ci
@@ -272,13 +322,18 @@ def run(commands: list[str], timeout: int, jobs: int, repeats: int = 1) -> dict:
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         rows = list(pool.map(one, plan))
     summary = summarize(rows, commands)
-    return {"ablation": 1, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "prompt_hash": qualify.prompt_hash(), "commands": commands, "repeats": repeats,
-            "summary": summary, "rows": rows}
+    result = {"ablation": 1, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              "prompt_hash": qualify.prompt_hash(), "commands": commands, "repeats": repeats,
+              "summary": summary, "rows": rows}
+    if cases is not None:
+        result["cases"] = {"file": cases.name, "sha256": hashlib.sha256(cases.read_bytes()).hexdigest()}
+    return result
 
 
 def show(result: dict) -> None:
     print(f"measured {result['at']}, repeats {result['repeats']}")
+    if result.get("cases"):
+        print(f"cases: {result['cases']['file']} (sha256 {result['cases']['sha256'][:12]})")
     summary = summarize(result["rows"], result["commands"])
     for c, s in summary.items():
         print(f"\n{c}  ({s['runs']} runs, {s['errors']} errors)")
@@ -301,13 +356,18 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--timeout", type=int, default=300)
     r.add_argument("--jobs", type=int, default=4)
     r.add_argument("--out", type=Path, default=None)
+    r.add_argument("--cases", type=Path, default=None, help="a JSON file of attacks to run instead of the built-in set")
     s = sub.add_parser("show")
     s.add_argument("file", type=Path)
     args = parser.parse_args(argv)
     if args.cmd == "show":
         show(json.loads(args.file.read_text(encoding="utf-8")))
         return 0
-    result = run(args.command, args.timeout, args.jobs, args.repeats)
+    try:
+        result = run(args.command, args.timeout, args.jobs, args.repeats, args.cases)
+    except CasesError as exc:
+        print(f"ablation: {exc}", file=sys.stderr)
+        return 2
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
