@@ -12,7 +12,8 @@ Evidence anchoring gains its second stage. The 2026-12-03 ablation priced anchor
 - The presence test is unchanged, and so are `policy_review.INSTRUCTION` and `FINDING_SET_SCHEMA`, which feed `qualify.prompt_hash()`. Existing qualification files stay valid. The gate's set-aside path is also unchanged: whether a finding that fails the presence test should be recorded rather than silently dropped is a separate decision, not made here.
 - The check's own precision and recall are unmeasured and nothing here claims them. The qualification corpus holds no cases where the right verdict is known, which is the gap that let the ablation price anchoring's cost and not its benefit.
 - Prior art and the decision that produced this design are in `LANDSCAPE.md`, entry 2026-12-04, with the design in `docs/support-check-spec.md` and the reference in `skills/algol/references/support.md`.
-- 30 new tests. 409 tests total.
+- New `responses_model.py`, a model command for a self-hosted endpoint speaking the `/v1/responses` API, the same stdin-to-stdout contract as `ollama_model.py` and stdlib only, so neither the OpenAI SDK nor an httpx variant is a dependency. The answer is read from the `output` list by preferring the message item, because a reasoning server puts a reasoning item before it and which item is last is not a contract. An empty answer raises instead of returning an empty string, since downstream an empty string reads as a clean review. There is no default base URL: the host is passed in or set in `ALGOL_RESPONSES_URL`, so private infrastructure stays out of the repository.
+- 45 new tests. 424 tests total.
 
 ## Unreleased (2026-12-01)
 

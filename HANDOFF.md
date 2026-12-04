@@ -6,7 +6,7 @@ Read this before doing anything in this repo. Every path is absolute, and every 
 
 - Algol is public at github.com/btmoriarty/algol, tagged v0.16.0. The last commit is 7c08606, from 2026-11-10.
 - The six-item complement roadmap shipped across v0.11.0 to v0.16.0: SARIF ingest, the per-change gate, the silent floor, the starter policy, the raise-to-verified loop, and copy-pasteable commands.
-- The suite runs 409 tests under tests/ (counted 2026-12-04).
+- The suite runs 424 tests under tests/ (counted 2026-12-04).
 - Nobody outside Brian uses it yet. The repository had 0 stars and 0 forks when checked on 2026-12-01.
 - docs/explainer/ (2026-12-03) stays local and unpublished, listed in .git/info/exclude. It predates the AI-security controls and frames Algol by routing alone, and its line "computed live from the same logic the tool runs" describes a JavaScript copy, not the tool.
 - The 2026-12-01 Codex operational review is at docs/reviews/codex_operational_2026-12-01.md (af83eb5). Its verdict: a team should not adopt Algol for daily review yet.
