@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased (2026-12-04)
+
+Evidence anchoring gains its second stage. The 2026-12-03 ablation priced anchoring at 5 of 38 surfaced attacks dropped with no false alarms removed, and eight cases built to make a model invent a quote produced none: four findings came back across two models, every one quoted from real text and every one defensible. So the error a substring test cannot see is a present quote attached to a conclusion the quote does not reach.
+
+- New `support.py` reads each finding's quote against the finding's own claim and records one of three verdicts: supported, unsupported, or unable. Two steps, `prompt` and `ingest`, with a human running the engine between them, the same shape as verify. Nothing launches a model. The prompt shows each claim, the evidence each source quoted for it, and the code in the same three-line window the presence test searched, with stored evidence fenced between nonce markers as data.
+- A verdict is advisory and decides nothing. It suppresses no finding, lowers no tier, and removes none. A tier cannot be lowered at all, since a finding's status is the maximum over its observations, and a refutation recorded as an observation would have changed the finding's evidence digest and staled every human decision already made on it. So the verdict lives in its own field on the finding, outside the observation list and outside the digest.
+- An unsupported verdict seeds the human's decision instead of making it. Its reopens-if conditions are carried for `decide.py set --state suppress`, the way the gauntlet's P1 and P2 conditions already are, and `decide.py list` now prints the verdict and its seeds under the finding, marking one stale when the evidence has moved since.
+- Failure is open throughout, because anchoring's measured harm is dropping real findings. A finding with no verdict is untouched, `unable` changes nothing, a verdict for an unknown id is counted and ignored, and a malformed answer is refused whole rather than applied in part.
+- A verdict survives a reconcile and carries its own evidence digest, so one formed on evidence the finding no longer has is shown as stale rather than trusted, and kept rather than dropped.
+- The presence test is unchanged, and so are `policy_review.INSTRUCTION` and `FINDING_SET_SCHEMA`, which feed `qualify.prompt_hash()`. Existing qualification files stay valid. The gate's set-aside path is also unchanged: whether a finding that fails the presence test should be recorded rather than silently dropped is a separate decision, not made here.
+- The check's own precision and recall are unmeasured and nothing here claims them. The qualification corpus holds no cases where the right verdict is known, which is the gap that let the ablation price anchoring's cost and not its benefit.
+- Prior art and the decision that produced this design are in `LANDSCAPE.md`, entry 2026-12-04, with the design in `docs/support-check-spec.md` and the reference in `skills/algol/references/support.md`.
+- 30 new tests. 409 tests total.
+
 ## Unreleased (2026-12-01)
 
 Three barriers to daily use, found in a first-run trial on a real repository.

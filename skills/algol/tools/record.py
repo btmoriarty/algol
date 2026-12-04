@@ -35,6 +35,13 @@ TIER_RANK = {t: i for i, t in enumerate(TIERS)}
 
 DISPOSITION_STATES = ("accept", "suppress", "defer")
 
+# A support verdict says whether a finding's quoted evidence carries the claim
+# made from it. It is not a disposition and not an observation: it suppresses
+# nothing by itself, and it stays out of the observation list so that recording
+# one cannot change a finding's evidence digest and stale every human decision
+# on it. See docs/support-check-spec.md.
+SUPPORT_VERDICTS = ("supported", "unsupported", "unable")
+
 # The highest tier each source can produce. A record loaded from disk is held to
 # these, so a hand-edited record cannot label a collector row "verified".
 SOURCE_CEILING = {"evidence-locked-uat": "verified", "gauntlet": "model_corroborated",
@@ -111,6 +118,11 @@ class Finding:
     # the evidence of that run only, not everything it has ever carried, so a
     # file restored to an earlier version does not match a later decision.
     current_digest: str = ""
+    # The support check's verdict on this finding, when one has been folded in:
+    # {verdict, reason, engine, by, evidence_sha256, reopens_if}. Advisory. It
+    # carries its own digest for the same reason a disposition does, so a verdict
+    # formed on evidence the finding no longer has is shown as stale, not trusted.
+    support: dict | None = None
 
     @property
     def id(self) -> str:
@@ -135,6 +147,16 @@ class Finding:
         so it is asked again."""
         d = self.disposition
         return d is not None and bool(d.evidence_sha256) and d.evidence_sha256 == self.decision_digest()
+
+    def support_is_current(self) -> bool:
+        """True when a support verdict was formed on the evidence the finding
+        carries now. A verdict with no digest is never current, and a stale one is
+        kept rather than dropped, because the fact that the check ran is part of
+        the record."""
+        s = self.support
+        if not isinstance(s, dict):
+            return False
+        return bool(s.get("evidence_sha256")) and s["evidence_sha256"] == self.decision_digest()
 
     @property
     def status(self) -> str:
@@ -166,6 +188,8 @@ class Finding:
             "floor": self.is_floor,
             "observations": [asdict(o) for o in sorted(self.observations, key=_obs_key)],
             "disposition": asdict(self.disposition) if self.disposition else None,
+            "support": self.support,
+            "support_current": self.support_is_current() if self.support else False,
             "evidence_sha256": self.current_digest,
         }
 
@@ -222,10 +246,21 @@ class Record:
                     by=d.get("by", ""),
                     evidence_sha256=d.get("evidence_sha256", ""),
                 )
+            sup = f.get("support")
+            if isinstance(sup, dict) and sup.get("verdict") in SUPPORT_VERDICTS:
+                support = {"verdict": sup["verdict"], "reason": sup.get("reason", ""),
+                           "engine": sup.get("engine", ""), "by": sup.get("by", ""),
+                           "evidence_sha256": sup.get("evidence_sha256", ""),
+                           "reopens_if": list(sup.get("reopens_if", []))}
+            else:
+                # An unknown verdict is dropped rather than carried. A verdict is
+                # advisory, so losing one costs a rerun; honoring an invented one
+                # would put a string nothing produced in front of the decision.
+                support = None
             findings.append(
                 Finding(file=f["file"], line=f["line"], claim=f["claim"], observations=obs,
                         disposition=disp, stable_id=f.get("id", ""),
-                        current_digest=f.get("evidence_sha256", ""))
+                        current_digest=f.get("evidence_sha256", ""), support=support)
             )
         return Record(findings=findings, deep_tier=obj.get("deep_tier"))
 

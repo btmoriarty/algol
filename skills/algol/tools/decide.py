@@ -59,6 +59,15 @@ def _cmd_list(args) -> int:
         floor = " floor" if f.is_floor else ""
         safe = lambda s: "".join(ch if ch.isprintable() else "?" for ch in str(s))  # noqa: E731
         print(f"{f.id}  {state:<9}  {f.status}{floor}  {safe(f.file)}:{f.line}  {safe(f.claim)}")
+        # A support verdict is advisory and decides nothing, so it is shown
+        # beside the finding rather than folded into the state. Its reason came
+        # from an engine, so it is sanitized like every other stored string.
+        if f.support:
+            stale = "" if f.support_is_current() else "  (stale: the evidence moved since)"
+            print(f"    support: {safe(f.support.get('verdict'))}{stale}  "
+                  f"{safe(f.support.get('reason'))}")
+            for c in f.support.get("reopens_if") or []:
+                print(f"      reopens-if seed: {safe(c)}")
     return 0
 
 

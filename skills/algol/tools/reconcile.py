@@ -143,6 +143,8 @@ def reconcile(
                 observations=list(f.observations),
                 disposition=f.disposition,  # preserve the human decision
                 stable_id=f.id,             # identity survives a line move
+                support=f.support,          # a support verdict survives a rerun, and
+                                            # goes stale on its own digest if evidence moved
             )
 
     incoming = [(key, obs) for obs_set in observation_sets for key, obs in obs_set]
