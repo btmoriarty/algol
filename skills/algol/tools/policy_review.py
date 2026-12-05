@@ -297,12 +297,20 @@ def validate_finding_set(obj: object) -> list[dict]:
     return findings
 
 
-def normalize(findings: list[dict]) -> list[EvidenceRow]:
+UNANCHORED_SOURCE = "policy-review-unanchored"
+
+
+def normalize(findings: list[dict], source: str = "policy-review") -> list[EvidenceRow]:
+    """Evidence rows for a finding set. `source` becomes the rule_id prefix, and
+    reconcile derives the finding's source from that prefix, so it is also what
+    record.SOURCE_CEILING is looked up by. Pass UNANCHORED_SOURCE for findings
+    whose quote is not in the change: they are recorded, and capped at the
+    bottom tier, rather than dropped."""
     rows: list[EvidenceRow] = []
     for f in findings:
         rows.append(
             EvidenceRow(
-                rule_id=f"policy-review/{f['axis']}",
+                rule_id=f"{source}/{f['axis']}",
                 file=f["file"],
                 line=int(f["line"]),
                 standard=f["axis"],

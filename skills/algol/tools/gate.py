@@ -421,8 +421,8 @@ def _print_summary(summary: dict, record: Record, out: Path, wrote: bool,
         print(f"gate: record a decision with: python {ctx['tools']}/decide.py set <id> "
               "--state accept|suppress|defer --rationale ... --reopens-if ...", file=e)
     if summary["new_floor"]:
-        print(f"gate: + {len(summary['new_floor'])} new floor finding(s) from the native "
-              f"collectors (deterministic, lowest signal"
+        print(f"gate: + {len(summary['new_floor'])} new floor finding(s) (the native collectors, "
+              f"and model findings whose quote was not in the change; lowest signal"
               + ("" if show_floor else "; --show-floor to list") + ")", file=e)
         if show_floor:
             for fid in summary["new_floor"]:
@@ -617,18 +617,29 @@ def run_policy_review(root: Path, compiled: Path, paths: list[str], cmd: str,
 
 def _policy_rows(findings: list[dict], touched: dict | None, read=None,
                  removed: dict | None = None) -> tuple[list[dict], int]:
-    """Keep the findings whose cited evidence is really in the file at the cited
-    line, then those on lines the change touched; say how many were set aside,
-    and normalize the rest to evidence rows. A model answer is untrusted output:
-    a finding that quotes text the file does not contain is not recorded.
-    Without line information (an explicit --changed list), the line filter is
-    skipped. Returns (rows, number set aside for unanchored evidence)."""
+    """Split the findings by whether their cited evidence is really in the file at
+    the cited line, keep those on lines the change touched, and normalize both
+    groups to evidence rows. Without line information (an explicit --changed
+    list), the line filter is skipped. Returns (rows, number recorded as
+    unanchored).
+
+    A finding whose quote is not in the change used to be counted and thrown
+    away, surviving only in the saved raw answer. It is recorded now, under the
+    policy-review-unanchored rule_id, which record.py caps at the bottom tier and
+    counts as floor. Nothing is lost silently, a claim nobody could locate does
+    not stand beside one that was located, and the gate does not demand a
+    decision on it. Changed 2026-12-04, after anchoring was measured dropping 5
+    of the 38 attacks the deterministic layer surfaced."""
     unanchored: list[dict] = []
     if read is not None:
         findings, unanchored = policy_review.anchored(findings, read, removed)
         if unanchored:
-            print(f"gate: policy-review: set aside {len(unanchored)} finding(s) whose evidence is not "
-                  "in the file at the cited line (still in the raw answer)", file=sys.stderr)
+            print(f"gate: policy-review: {len(unanchored)} finding(s) quote text that is not in the "
+                  "file at the cited line; recorded as policy-review-unanchored at hypothesis, not "
+                  "dropped", file=sys.stderr)
+            for f in unanchored[:20]:
+                print(f"  - {_safe(f['file'])}:{f['line']} {_safe(f['axis'])}: {_clip(f['message'])}",
+                      file=sys.stderr)
     if touched is not None:
         findings, dropped = policy_review.within(findings, touched)
         if dropped:
@@ -637,7 +648,12 @@ def _policy_rows(findings: list[dict], touched: dict | None, read=None,
             for f in dropped[:20]:
                 print(f"  - {_safe(f['file'])}:{f['line']} {_safe(f['axis'])}: {_clip(f['message'])}",
                       file=sys.stderr)
-    return [r.to_dict() for r in policy_review.normalize(findings)], len(unanchored)
+    rows = policy_review.normalize(findings)
+    # The unanchored ones are not held to the touched-line filter: that filter asks
+    # whether a finding is in scope, and these are recorded for the reader rather
+    # than as findings in their own right.
+    rows += policy_review.normalize(unanchored, source=policy_review.UNANCHORED_SOURCE)
+    return [r.to_dict() for r in rows], len(unanchored)
 
 
 def governance_rows(paths, deleted, root: Path, read=None) -> list[dict]:

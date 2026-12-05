@@ -47,6 +47,7 @@ from record import (  # noqa: E402
     Finding,
     Observation,
     Record,
+    clamp_tier,
     dispositions_without_reopens,
     location_id,
 )
@@ -64,7 +65,13 @@ def _collector_observations(rows: list[dict]) -> list[tuple[Key, Observation]]:
         key = (r["file"], int(r["line"]), rule_id)
         obs = Observation(
             source=source,
-            tier="heuristic",  # a deterministic rule firing is a signal, not a proven defect
+            # a deterministic rule firing is a signal, not a proven defect, and a source
+            # whose ceiling is lower than that keeps its own ceiling. Clamping here as
+            # well as in Record.from_json keeps the written tier and the loaded tier the
+            # same: without it a row stored heuristic and loaded back lower, which is a
+            # record that disagrees with itself. Found 2026-12-04 by the first source
+            # with a ceiling under heuristic, policy-review-unanchored.
+            tier=clamp_tier(source, "heuristic"),
             confidence=float(r.get("confidence", 1.0)),
             evidence=r.get("evidence", ""),
             message=r.get("message", ""),

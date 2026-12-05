@@ -148,7 +148,12 @@ class TestEvidenceAnchoring(unittest.TestCase):
         _, dropped = pr.anchored([{"file": "ghost.py", "line": 1, "evidence": "x"}], self.read)
         self.assertEqual(len(dropped), 1)
 
-    def test_gate_does_not_record_an_invented_finding(self) -> None:
+    def test_gate_records_an_invented_finding_as_unanchored_floor(self) -> None:
+        """Changed 2026-12-04. A finding whose quote is not in the change used to be
+        counted and thrown away, surviving only in the raw answer. It is recorded now,
+        which is only safe because of the three things asserted below: it is not a
+        policy-review finding, it sits at the bottom tier, and it does not demand a
+        decision."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             comp = root / ".algol" / "compiled"
@@ -167,8 +172,23 @@ class TestEvidenceAnchoring(unittest.TestCase):
                                   "--policy-review-output", str(answer)])
             self.assertEqual(code, 0)
             obj = json.loads((root / ".algol" / "record.json").read_text())
+            # not a policy-review finding: its quote was never located
             self.assertFalse([f for f in obj["findings"] if f["claim"].startswith("policy-review/")])
-            self.assertIn("evidence is not in the file", buf.getvalue())
+            # but it is in the record, under its own source, at the bottom tier, as floor
+            mine = [f for f in obj["findings"]
+                    if f["claim"].startswith("policy-review-unanchored/")]
+            self.assertEqual(len(mine), 1)
+            self.assertEqual(mine[0]["status"], "hypothesis")
+            self.assertTrue(mine[0]["floor"])
+            self.assertEqual(mine[0]["line"], 3)
+            self.assertIn("invented", json.dumps(mine[0]))
+            # and the gate says so rather than passing it over in silence
+            out = buf.getvalue()
+            self.assertIn("not in the file at the cited line", out)
+            self.assertIn("recorded as policy-review-unanchored", out)
+            self.assertIn("not dropped", out)
+            # floor means the gate does not demand a decision on a claim nobody can check
+            self.assertIn("0 new finding(s) needing attention", out)
 
 
 class TestSnapshot(unittest.TestCase):

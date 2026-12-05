@@ -45,7 +45,11 @@ SUPPORT_VERDICTS = ("supported", "unsupported", "unable")
 # The highest tier each source can produce. A record loaded from disk is held to
 # these, so a hand-edited record cannot label a collector row "verified".
 SOURCE_CEILING = {"evidence-locked-uat": "verified", "gauntlet": "model_corroborated",
-                  "applying-formal-rigor": "inference"}
+                  "applying-formal-rigor": "inference",
+                  # A model finding whose quoted evidence is not in the change. It is
+                  # recorded rather than dropped, so nothing is lost silently, but its
+                  # quote could not be located, so it is capped at the bottom tier.
+                  "policy-review-unanchored": "hypothesis"}
 
 
 def clamp_tier(source: str, tier: str) -> str:
@@ -58,7 +62,11 @@ def clamp_tier(source: str, tier: str) -> str:
 # every observation comes from a floor source is "floor", so a reader (and the
 # gate) can keep it out of the way of a real engine's finding instead of showing
 # a lint nit as a peer. This is a presentation label; provenance is still kept.
-FLOOR_SOURCES = ("seclint", "brevlint")
+# policy-review-unanchored joins them for the same reason, from the other direction:
+# a model finding whose quote is not in the change is kept for the reader but must
+# not stand beside a finding whose evidence was located, and must not make the gate
+# demand a decision on a claim nobody can check.
+FLOOR_SOURCES = ("seclint", "brevlint", "policy-review-unanchored")
 
 # Exposed-secret rules are never floor. A committed credential is urgent whether
 # or not a real engine looked at it, so it is never shown as a quiet count.
