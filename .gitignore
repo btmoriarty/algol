@@ -3,3 +3,4 @@
 __pycache__/
 .~lock.*#
 docs/reviews/.codex_*_run.log
+docs/qualification/h100_2026-12-05.log
