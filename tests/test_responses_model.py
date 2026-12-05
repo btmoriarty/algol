@@ -144,6 +144,27 @@ class TestAsk(unittest.TestCase):
         self.assertIn("proxy error", str(ctx.exception))
 
 
+class TestEffortIsPassedThrough(unittest.TestCase):
+    """The accepted efforts are the server's, so the adapter must not hold a list of its
+    own. One server took xhigh, medium and low and refused high, which a compiled-in
+    ("low", "medium", "high") would have had exactly backwards."""
+
+    def test_an_unlisted_effort_reaches_the_server(self) -> None:
+        opener, seen = opener_for(message())
+        rm.ask(URL, "p", "xhigh", None, 30, opener=opener)
+        self.assertEqual(seen["body"]["reasoning"], {"effort": "xhigh"})
+
+    def test_the_cli_does_not_refuse_an_unlisted_effort(self) -> None:
+        old = sys.stdin
+        try:
+            sys.stdin = io.StringIO("p")
+            # exits 1 because example.invalid cannot resolve, not 2 for a bad argument
+            self.assertEqual(rm.main(["--base-url", URL, "--effort", "xhigh",
+                                      "--timeout", "5"]), 1)
+        finally:
+            sys.stdin = old
+
+
 class TestCli(unittest.TestCase):
     def test_no_base_url_exits_two(self) -> None:
         old = sys.stdin

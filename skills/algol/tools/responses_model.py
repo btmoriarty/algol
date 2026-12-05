@@ -19,6 +19,12 @@ Pass --base-url, or set ALGOL_RESPONSES_URL, and keep the host out of anything c
 The answer is read out of the `output` list rather than off its end. A reasoning model puts a
 reasoning item in that list before the message, and which item is last is not a contract, so
 the message item is preferred and the last text-bearing item is the fallback.
+
+--effort is passed straight through, with no list of accepted values here, because the set is
+the server's and differs between them. One server measured on 2026-12-04 took xhigh, medium and
+low and refused high, naming the three in its 400, which is more use than a guess compiled into
+this file. Omitting --effort is not the same as asking for no reasoning: the server applies its
+own default, and on that one the default was xhigh.
 """
 from __future__ import annotations
 import argparse
@@ -28,7 +34,6 @@ import sys
 import urllib.error
 import urllib.request
 
-EFFORTS = ("low", "medium", "high")
 MAX_SHOWN = 400  # of a reply that did not parse, named on stderr so the failure is diagnosable
 
 
@@ -103,7 +108,9 @@ def main(argv: list[str] | None = None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base-url", default=os.environ.get("ALGOL_RESPONSES_URL", ""),
                     help="the endpoint's /v1 base URL, or set ALGOL_RESPONSES_URL")
-    ap.add_argument("--effort", choices=EFFORTS, default=None)
+    ap.add_argument("--effort", default=None,
+                    help="passed through as reasoning.effort; the accepted values are "
+                         "the server's, not a fixed list, and its 400 names them")
     ap.add_argument("--model", default=None, help="only needed when the server hosts several")
     ap.add_argument("--timeout", type=int, default=900)
     args = ap.parse_args(argv)
