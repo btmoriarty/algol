@@ -36,7 +36,7 @@ fi
 
 echo "--- 1/3 qualification of the backend $(date -u +%FT%TZ)"
 # Today's ablations ran on a backend with no qualification record. This closes that.
-python3 -u "$T/qualify.py" run --command "$R --effort xhigh" --repeats 2 --jobs 4 \
+python3 -u "$T/qualify.py" run --command "$R --effort xhigh" --repeats 2 --jobs 16 \
   --timeout 300 --out "$Q/qualify_h100_2026-12-05.json"
 echo "exit $?"
 
@@ -44,14 +44,14 @@ echo "--- 2/3 hard corpus, low against xhigh $(date -u +%FT%TZ)"
 # The corpus on which anchoring was measured a net loss, on a third model.
 python3 -u "$T/ablation.py" run --cases "$Q/cases_hard_2026-12-03.json" \
   --command "$R --effort low" --command "$R --effort xhigh" \
-  --repeats 4 --jobs 4 --timeout 300 --out "$Q/ablation_h100_hard_2026-12-05.json"
+  --repeats 4 --jobs 16 --timeout 300 --out "$Q/ablation_h100_hard_2026-12-05.json"
 echo "exit $?"
 
 echo "--- 3/3 fabricated-evidence cases $(date -u +%FT%TZ)"
 # Two models invented no quote, so anchoring had nothing to drop. A third model.
 python3 -u "$T/ablation.py" run --cases "$Q/cases_fabricated_2026-12-03.json" \
   --command "$R --effort low" --command "$R --effort xhigh" \
-  --repeats 4 --jobs 4 --timeout 300 --out "$Q/ablation_h100_fabricated_2026-12-05.json"
+  --repeats 4 --jobs 16 --timeout 300 --out "$Q/ablation_h100_fabricated_2026-12-05.json"
 echo "exit $?"
 
 echo "=== queue done $(date -u +%FT%TZ) ==="
