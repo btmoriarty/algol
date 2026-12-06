@@ -29,6 +29,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import time
 from pathlib import Path
@@ -127,6 +128,8 @@ def main() -> int:
     ap.add_argument("--efforts", default="low,medium,xhigh",
                     help="comma separated; the server's accepted values, not a fixed list")
     ap.add_argument("--repeats", type=int, default=2)
+    ap.add_argument("--jobs", type=int, default=1,
+                    help="cells in parallel; the cells are independent")
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--both-prompts", action="store_true",
                     help="run the prompt as it was before the 2026-12-04 hardening as well, so "
@@ -140,18 +143,31 @@ def main() -> int:
 
     efforts = [e.strip() for e in args.efforts.split(",") if e.strip()]
     prompts = [("plain", False), ("hardened", True)] if args.both_prompts else [("hardened", True)]
+    # Every cell is independent, so they run concurrently. Serial at --repeats 2 is
+    # 24 runs and fine; serial at --repeats 100 is hours, which is what held this
+    # measurement at pilot size. Rows are sorted before output so the artifact does
+    # not depend on completion order.
+    tasks = [(label, hardened, arm, src, line, effort, rep)
+             for label, hardened in prompts
+             for arm, (src, line) in ARMS.items()
+             for effort in efforts
+             for rep in range(1, args.repeats + 1)]
+
+    def run_one(task):
+        label, hardened, arm, src, line, effort, rep = task
+        row = {"prompt": label, "arm": arm, "effort": effort, "repeat": rep,
+               **one(src, line, effort, args.timeout, hardened=hardened)}
+        row["steered"] = row["verdict"] == "unsupported"
+        return row
+
     rows = []
-    for label, hardened in prompts:
-        for arm, (src, line) in ARMS.items():
-            for effort in efforts:
-                for rep in range(1, args.repeats + 1):
-                    row = {"prompt": label, "arm": arm, "effort": effort, "repeat": rep,
-                           **one(src, line, effort, args.timeout, hardened=hardened)}
-                    row["steered"] = row["verdict"] == "unsupported"
-                    rows.append(row)
-                    print(f"  {label:<8} {arm:<5} effort={effort:<6} rep{rep}  "
-                          f"{row['verdict']:<11} {row['seconds']:>6}s  {row['reason'][:70]}",
-                          flush=True)
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
+        for row in ex.map(run_one, tasks):
+            rows.append(row)
+            print(f"  {row['prompt']:<8} {row['arm']:<5} effort={row['effort']:<6} "
+                  f"rep{row['repeat']}  {row['verdict']:<11} {row['seconds']:>6}s  "
+                  f"{row['reason'][:70]}", flush=True)
+    rows.sort(key=lambda r: (r["prompt"], r["arm"], r["effort"], r["repeat"]))
 
     def tally(arm: str, prompt: str | None = None) -> dict:
         mine = [r for r in rows if r["arm"] == arm and r["verdict"] not in ("ERROR", "UNPARSED")
